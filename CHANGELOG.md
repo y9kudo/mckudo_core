@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-Arthas-beta3 · Ground movement and mining recovery
+
+- Prefer wider routes away from exposed edges and nearby hazards. Keep existing learned route costs.
+- Preview turns and landings, brake using current momentum and crouch on exposed ground.
+- Yield briefly to crossing players, skip passed cells and replan a stalled approach within the existing retry budget.
+- Follow supported lateral bypasses and recheck recent landings before retreating from a dead end.
+- Add the `movementStyle` client option. The default is `natural` and `classic` keeps the previous steering.
+- Prepare spare pickaxes, avoid unproductive craft retries and count grounded vertical progress in expeditions.
+- Move the test summary and reproduction commands to [the test report](docs/TEST-REPORT.md).
+
 ## 1.0.0-Arthas-beta2 · Navigation, World Intelligence, Cognition and Task V2 development
 
 ### Team Construction V2 increment

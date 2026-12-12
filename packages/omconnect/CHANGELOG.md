@@ -1,5 +1,13 @@
 # OMConnect changelog
 
+## 1.0.0-Arthas-beta3 · Ground movement and mining recovery
+
+- Prefer wider routes away from exposed edges and nearby hazards. Keep existing learned route costs.
+- Preview turns and landings, brake using current momentum and crouch on exposed ground.
+- Yield briefly to crossing players, skip passed cells and replan a stalled approach within the existing retry budget.
+- Follow supported lateral bypasses and recheck recent landings before retreating from a dead end.
+- Add the `movementStyle` client option. The default is `natural` and `classic` keeps the previous steering.
+
 ## 1.0.0-Arthas-beta2 · Navigation V2 development
 
 - Add bounded navigation sessions, scoped route memory and incremental regional LPA* search while retaining local A*.

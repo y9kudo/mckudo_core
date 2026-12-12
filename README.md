@@ -2,13 +2,13 @@
 
 ### Build Minecraft agents with visual programs or JavaScript.
 
-**Version Arthas · `1.0.0-Arthas-beta2` · Minecraft Java agent platform · Created by y9kudo · MIT**
+**Version Arthas · `1.0.0-Arthas-beta3` · Minecraft Java agent platform · Created by y9kudo · MIT**
 
 [Quick start](#start-with-the-web-dashboard) · [Program builder](docs/PROGRAMS.md) · [API](docs/API.md) · [Planning](docs/PLANNING.md) · [Quality](docs/QUALITY.md) · [Contribute](CONTRIBUTING.md)
 
 OvermindMC is a reusable library for building Minecraft agents. Give an agent a resource goal, a sequence of tasks or a conditional program. The kernel plans prerequisites, reads the connected world and asks its client to execute actions. You can build programs in the local web dashboard or write JavaScript using the same public API.
 
-This beta2 source develops V2 navigation, World Intelligence, cognitive decisions and checkpointed task orchestration. Stable Arthas still requires a verified autonomous Survival campaign ending in the agent's own Ender Dragon victory. [V2 architecture](docs/V2-ARCHITECTURE.md) · [World Intelligence](docs/WORLD-INTELLIGENCE-V2.md) · [Cognitive API](docs/COGNITIVE-V2.md) · [Tasks and recovery](docs/TASK-ORCHESTRATION-V2.md) · [Perception](docs/PERCEPTION-V2.md) · [Team coordination](docs/SWARM-V2.md) · [Beta2 changes](docs/releases/1.0.0-Arthas-beta2.md) · [Changelog](CHANGELOG.md) · [Readiness criteria](docs/V1-READINESS.md).
+Arthas beta3 makes ground travel more responsive to the terrain. Agents look into turns, slow down on exposed paths, yield to passing players and prepare spare tools for deep mining. [Navigation guide](docs/NAVIGATION-BETA3.md) · [Release notes](docs/releases/1.0.0-Arthas-beta3.md) · [Changelog](CHANGELOG.md).
 
 **Start small:** ask for `#logs`, then a stone pickaxe and a furnace. Inspect what the agent observes, how it chooses actions and which outcomes the server confirms. Build a larger program from those same blocks.
 
@@ -24,7 +24,7 @@ This beta2 source develops V2 navigation, World Intelligence, cognitive decision
 - **Task orchestration:** dependency graphs, observed resource guards, dynamic priorities, durable checkpoints, conservative interrupted-action reconciliation and optional bounded reconnect/respawn recovery. [Task V2 guide](docs/TASK-ORCHESTRATION-V2.md).
 - **Goal-driven resources:** plan tool, crafting and smelting prerequisites, select interchangeable block classes, gather construction stock and build supported access to elevated minerals.
 - **Shared spatial search:** evaluate multiple destination candidates in one A* search and hand the selected route to OMConnect. The symbolic planner supports causal filtering and a stable cost frontier for larger operator domains.
-- **Continuous ground steering:** bounded lookahead, verified corner shortcuts and velocity retained between compatible walking spans. Server corrections invalidate the old route immediately.
+- **Ground movement** adjusts pace and camera direction before turns and changes in elevation. Set `connection.movementStyle` to `classic` to retain the previous steering style.
 - **Reactive combat:** measured target motion, bow/crossbow tracking during charging, shield-aware weapon commitment, directional flanks and safe spacing. An independent projectile guard can interrupt ordinary work or a bow draw; terrain, reach and occlusion checks remain active.
 - **More precise experience:** failed transitions no longer penalize every entrance to a destination. Temporary occupancy and server corrections do not become training failures.
 - **Planner handoff:** the kernel can pass a short-lived, validated route to OMConnect without running the same search twice. LAN configuration ping/pong now completes before world readiness.
@@ -54,7 +54,7 @@ The data flow is **server observation → kernel decision → spatial plan → c
 Use Node.js 24. From a checkout of this build, open a terminal in the project folder:
 
 ```powershell
-git clone --branch feat/arthas-beta2-v2 https://github.com/y9kudo/mckudo_core.git
+git clone https://github.com/y9kudo/mckudo_core.git
 cd mckudo_core
 npm.cmd ci
 $env:MC_HOST='127.0.0.1'
@@ -90,7 +90,7 @@ Switch to **JSON** to edit the same program directly. **JavaScript** shows an ap
 
 ## Use the library in JavaScript
 
-Build an installation archive from this checkout with `npm.cmd pack --ignore-scripts`. Install the resulting `overmindmc-1.0.0-Arthas-beta2.tgz` into your application with `npm.cmd install <path-to-archive>`. Add `"type": "module"` to that application's `package.json`.
+Build an installation archive from this checkout with `npm.cmd pack --ignore-scripts`. Install the resulting `overmindmc-1.0.0-Arthas-beta3.tgz` into your application with `npm.cmd install <path-to-archive>`. Add `"type": "module"` to that application's `package.json`.
 
 ```js
 import { createMinecraftAgent } from 'overmindmc';
@@ -123,26 +123,17 @@ For short scripts, use `agent.get('#logs', 4)`, `agent.craft('crafting_table', 1
 
 ## Minecraft versions
 
-Native high-level profiles currently cover **Java 1.21 and 1.21.1**. The version API distinguishes known catalogs, installed transports, native actions and live test evidence. Discovery can enumerate historical official releases; it does not enable an unsupported wire protocol.
-
-The installed transport supplies 30 protocol families. Automated checks round-trip movement and digging through their actual codecs. Selected local server trials check whether a fresh agent can collect cobblestone. Additional vanilla profiles remain experimental until their gameplay paths pass those trials. [Version API](docs/VERSION-API.md) · Reproduce the version lab.
+Native gameplay profiles cover **Java 1.21 and 1.21.1**. Other versions depend on the installed transport and the actions available in the selected profile. [Version API](docs/VERSION-API.md).
 
 Forge, Fabric and NeoForge integrations use an explicit bridge contract and machine catalogs. Applications register executors for custom mechanisms. [Mod integration](docs/MODS.md) · [Machine recipes](docs/MACHINE-RECIPES.md).
 
-## Learning, computation and validation
+## Learning and computation
 
 The platform includes CPU-based DQN, PPO and discrete SAC experiments, physical headless environments, curriculum stages, replay, rewards, HTN/MCTS planning and an opt-in live RL bridge. Learning requires measured training and evaluation. Optional LLM providers are separate from local execution. [Learning guide](docs/RL-PHYSICS-AND-CONNECT.md).
 
 An optional C computation layer accelerates bounded ground search, packet framing and explicit numerical inference. JavaScript remains available as a fallback. [Native computation](docs/NATIVE-COMPUTE.md).
 
-```powershell
-npm.cmd test
-npm.cmd run test:types
-npm.cmd run release:check
-npm.cmd run test:package -- --offline
-```
-
-The package smoke test installs both archives into a clean consumer; offline mode needs populated npm caches. Public source retains API/contract tests and CI. Game trials, personal journals, worlds, auth caches and texture archives stay in ignored local workspaces. [Quality policy](docs/QUALITY.md) · [Contributing](CONTRIBUTING.md) · [Full expedition instructions](docs/FULL-EXPEDITION.md) · [Roadmap](ROADMAP.md) · [License](LICENSE).
+[Test report](docs/TEST-REPORT.md) · [Quality policy](docs/QUALITY.md) · [Full expedition instructions](docs/FULL-EXPEDITION.md) · [Roadmap](ROADMAP.md) · [License](LICENSE).
 
 ## Help build the platform
 

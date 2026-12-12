@@ -112,7 +112,7 @@ export function createEndExpedition({client,worldId,scenario=endExpeditionScenar
   const managedStages=new Set(scenario.steps.filter(s=>s.type==='resources').map(s=>s.id));
   controller.reactor.react=o=>{
     const decision=react(o), stage=controller.snapshot();
-    journal.observe({scenario:stage,self:{...o.self,dimension:o.dimension},inventory:o.inventory,endgame:o.endgame});
+    journal.observe({scenario:stage,self:{...o.self,dimension:o.dimension,onGround:o.self.onGround??client.state.onGround},inventory:o.inventory,endgame:o.endgame});
     // The resource planner already filters individual actions before ranking them.
     // A second timer here used to discard its new decision after a wall changed.
     if (!decision.action || managedStages.has(stage.current)) return decision;

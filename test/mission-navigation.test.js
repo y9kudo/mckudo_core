@@ -16,6 +16,32 @@ function fixture(terrain,items=[]) {
 }
 async function planned(controller){for(let i=0;i<100&&controller.snapshot().planning;i++)await tick();assert.equal(controller.snapshot().planning,false);}
 
+test('after a blocked ascent search a safe lateral move can be reversed if the exit closes',async()=>{
+  const wall={...stone,name:'bedrock',diggable:false};
+  const open=new Set(['0,101,0','0,102,0','1,101,0','1,102,0','1,103,0','2,102,0','2,103,0']);
+  const f=fixture(p=>open.has([p.x,p.y,p.z].join(','))?air:wall);
+  const controller=createNavigationGoal({...f,position:{x:4,y:110,z:0},bridge:false,excavate:true,
+    planner:async()=>({status:'blocked',reason:'No complete route.'})});
+  controller.react(f.observation());
+  await planned(controller);
+  const lateral=controller.react(f.observation()).action;
+  assert.equal(lateral.skill,'navigate');
+  assert.deepEqual(lateral.args,{x:1,y:101,z:0,range:0,bridge:false,maxDrop:1});
+  f.client.state.position={x:1.5,y:101,z:.5};
+  controller.recordResult({outcome:'success'},lateral);
+  open.delete('1,103,0');
+  f.client.world.revision++;
+  const retreat=controller.react(f.observation()).action;
+  assert.equal(retreat.skill,'navigate');
+  assert.deepEqual(retreat.args,{x:0,y:101,z:0,range:0,bridge:false,excavate:false,maxDrop:1});
+  f.client.state.position={x:.5,y:101,z:.5};
+  controller.recordResult({outcome:'success'},retreat);
+  controller.react(f.observation());
+  await planned(controller);
+  assert.equal(controller.react(f.observation()).action,null);
+  await f.client.close();
+});
+
 test('friendly missions compile class goals, recipe goals and explicit navigation with strict errors',()=>{
   const input=[{get:'#logs',count:8},{craft:'stone_pickaxe'},{go:{x:20,y:64,z:-5},bridge:true}];
   const mission=defineMission(input);

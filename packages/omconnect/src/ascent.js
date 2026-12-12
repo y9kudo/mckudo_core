@@ -1,21 +1,96 @@
-import {isAir,isFullBlock,isHazard} from './navigation.js';
-/** Local, observed ascent fallback after bounded route search; never digs its own support. */
-export function planSafeAscent({position,toward,getBlock,canDig=()=>false,canPlace=()=>false,buildingBlock,occupied=()=>false}){
-  const p=Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(position[k])]));
-  if(toward.y<=p.y||!isFullBlock(getBlock({...p,y:p.y-1})))return null;
-  const safeDig=q=>{
-    const b=getBlock(q);if(!b||isHazard(b)||!canDig(b,q))return false;
-    return [[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].every(([x,y,z])=>{const n=getBlock({x:q.x+x,y:q.y+y,z:q.z+z});return n&&!isHazard(n)&&!(y&&/sand|gravel|anvil|dripstone/.test(n.name));});
+import {isAir, isFullBlock, isHazard} from './navigation.js';
+
+const key = p => [p.x,p.y,p.z].join(',');
+const above = (p,dy) => ({...p,y:p.y+dy});
+const sides = p => [[1,0],[-1,0],[0,1],[0,-1]].map(([x,z])=>({x:p.x+x,y:p.y,z:p.z+z}));
+const standing = (p,getBlock) => isFullBlock(getBlock(above(p,-1))) &&
+  isAir(getBlock(p)) && isAir(getBlock(above(p,1)));
+
+// Only observed landings belong here. Failed destination coordinates are never breadcrumbs.
+export function createSafeTrail(getBlock) {
+  const trail = [];
+  return {
+    clear() { trail.length = 0; },
+    observe(p) {
+      if (!standing(p,getBlock)) return;
+      const i = trail.findIndex(q=>key(q)===key(p));
+      if (i >= 0) trail.length = i+1;
+      else {
+        trail.push({...p});
+        if (trail.length>256) trail.shift();
+      }
+    },
+    previous(p,unavailable) {
+      for (let i=trail.length-1;i>=0;i--) {
+        const q=trail[i];
+        if (key(q)===key(p) || Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z)>16) continue;
+        if (standing(q,getBlock) && !unavailable(q)) return {...q};
+      }
+      return null;
+    }
   };
-  const candidates=[[1,0],[-1,0],[0,1],[0,-1]].map(([x,z])=>({x:p.x+x,y:p.y+1,z:p.z+z})).sort((a,b)=>Math.hypot(a.x-toward.x,a.z-toward.z)-Math.hypot(b.x-toward.x,b.z-toward.z));
-  for(const next of candidates){
-    if(occupied(next))continue;
-    const support={...next,y:p.y},floor=getBlock(support),cells=[{...p,y:p.y+2},{...next,y:next.y+1},next];
-    if(!isFullBlock(floor)&&(!isAir(floor)||!buildingBlock||!canPlace(support)))continue;
-    if(cells.some(q=>!isAir(getBlock(q))&&!safeDig(q)))continue;
-    const dig=cells.find(q=>!isAir(getBlock(q)));
-    const action=dig?{skill:'dig',args:{...dig,block:'minecraft:'+getBlock(dig).name.replace(/^minecraft:/,'')}}:!isFullBlock(floor)?{skill:'place',args:{...support,block:buildingBlock}}:{skill:'navigate',args:{...next,range:0,bridge:false,maxDrop:1}};
-    return {action,destination:next,reason:'Prepare and climb a supported local ascent after route-search failure.'};
+}
+
+/** Return one action. A flat bypass must lead to an observed climb within the search budget. */
+export function planSafeAscent({position,toward,getBlock,canDig=()=>false,canPlace=()=>false,
+  buildingBlock,occupied=()=>false,maxDetour=0,digCost=()=>1}) {
+  const start = Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(position[k])]));
+  if (toward.y<=start.y || !standing(start,getBlock)) return null;
+  const safeDig = q => {
+    const b=getBlock(q);
+    if (!b || b.diggable===false || b.hardness<0 || isHazard(b) || !canDig(b,q)) return false;
+    const ceiling=getBlock(above(q,1));
+    return ceiling && !isHazard(ceiling) && !/(?:sand|gravel|concrete_powder|anvil|dripstone)$/.test(ceiling.name)
+      && sides(q).every(p=>{const n=getBlock(p);return n && !isHazard(n);});
+  };
+  const distance = p => Math.hypot(p.x-toward.x,p.z-toward.z);
+  function step(from,next,rising) {
+    if (occupied(next)) return null;
+    const support=above(next,-1), floor=getBlock(support), place=!isFullBlock(floor);
+    if (place && !(rising && isAir(floor) && buildingBlock && canPlace(support))) return null;
+    const cells = rising ? [above(from,2),above(next,1),next] : [above(next,1),next];
+    const dig = cells.filter(p=>!isAir(getBlock(p)));
+    if (!dig.every(safeDig)) return null;
+    const first = dig[0];
+    const action = first ? {skill:'dig',args:{...first,block:'minecraft:'+getBlock(first).name.replace(/^minecraft:/,'')}}
+      : place ? {skill:'place',args:{...support,block:buildingBlock}}
+      : {skill:'navigate',args:{...next,range:0,bridge:false,maxDrop:1}};
+    const cost = dig.reduce((n,p)=>n+digCost(getBlock(p)),place?1:0);
+    return {action,destination:next,cost};
+  }
+
+  // Search by number of lateral moves, then by clearance work and goal distance.
+  // Never plan to stand on a block removed by the proposed bypass.
+  let frontier=[{p:start,first:null,cost:0,path:[key(start)]}];
+  const seen=new Set([key(start)]);
+  for (let depth=0;depth<=Math.min(4,maxDetour) && frontier.length;depth++) {
+    const climbs=[];
+    for (const {p,first,cost,path} of frontier) {
+      for (const side of sides(p)) {
+        if (path.includes(key(side))) continue;
+        const up=step(p,above(side,1),true);
+        if (up) climbs.push({first:first??up,cost:cost+up.cost,distance:distance(side)});
+      }
+    }
+    if (climbs.length) {
+      const {first}=climbs.sort((a,b)=>a.cost-b.cost || a.distance-b.distance)[0];
+      return {action:first.action,destination:first.destination,reason:depth
+        ? 'Move sideways on a supported passage to reach a clear ascent.'
+        : 'Prepare and climb a supported step toward the surface.'};
+    }
+    if (depth>=maxDetour) break;
+    const candidates=new Map();
+    for (const {p,first,cost,path} of frontier) {
+      for (const side of sides(p)) {
+        const id=key(side);
+        if (seen.has(id)) continue;
+        const flat=step(p,side,false);
+        if (!flat || candidates.get(id)?.cost<=cost+flat.cost) continue;
+        candidates.set(id,{p:side,first:first??flat,cost:cost+flat.cost,path:[...path,id]});
+      }
+    }
+    frontier=[...candidates.values()];
+    for (const id of candidates.keys()) seen.add(id);
   }
   return null;
 }

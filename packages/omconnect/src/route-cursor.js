@@ -15,10 +15,14 @@ export function walkTarget(state,steps,index,corridor,{shortcuts=true,maxDistanc
     if(!shortcuts&&(heading.x!==direction.x||heading.z!==direction.z))break;
     const target=center(step.position),d=distance(state.position,target);
     if(d>maxDistance)break;
-    // At a block center the A* edge is sufficient; shortcuts require the whole footprint.
-    if(i===index||corridor(state.position,{x:target.x-state.position.x,z:target.z-state.position.z},d))end=i;
+    end=i;
   }
-  return end;
+  // Test longest first. A clear 16-block run needs just one swept check.
+  for(let i=end;i>index;i--){
+    const target=center(steps[i].position);
+    if(corridor(state.position,{x:target.x-state.position.x,z:target.z-state.position.z},distance(state.position,target)))return i;
+  }
+  return index;
 }
 
 /** Preserve velocity only into an observed, same-height walking continuation. */

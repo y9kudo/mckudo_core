@@ -3,7 +3,9 @@ import { bridgeMaterials, routeCanDig } from '../packages/omconnect/src/movement
 import { editDecision } from '../packages/omconnect/src/protection.js';
 import { createBlockTaxonomy } from './taxonomy.js';
 import { leaseNavigationRoute } from '../packages/omconnect/src/route-lease.js';
-import {planSafeAscent} from '../packages/omconnect/src/ascent.js';
+import {createSafeTrail,planSafeAscent} from '../packages/omconnect/src/ascent.js';
+import {clearanceCost} from '../packages/omconnect/src/equipment.js';
+import {groundCost} from '../packages/omconnect/src/ground-preference.js';
 import {createNavigationRecovery} from '../packages/omconnect/src/navigation-recovery.js';
 
 const floor=p=>Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(p[k])]));
@@ -14,16 +16,26 @@ const key=p=>`${p.x},${p.y},${p.z}`;
 export function createNavigationGoal({ client, position, range=1, bridge=true, excavate=false, catalog, resourceFactory, planner=planRouteAsync, clock=Date.now }) {
   const goal=floor(position), taxonomy=createBlockTaxonomy(catalog), failed=new Map(), suppliers=new Map();
   const recovery=createNavigationRecovery({maxAttempts:3,clock});
+  const getBlock=p=>client.world.blockAt(p), trail=createSafeTrail(getBlock);
+  const occupied=p=>failed.has(key(p))||[...client.entities.values()].some(e=>e.kind==='player'&&e.gameMode!==3&&String(e.id)!==String(client.state.entityId)&&e.position&&Math.abs(e.position.y-p.y)<1.8&&Math.hypot(e.position.x-(p.x+.5),e.position.z-(p.z+.5))<.8);
   let dimension, pending, ready, activeResource, issued, ascent, ascentMode=false, lastReason="Waiting for position.",recoveryContext,blockedContext,failureView;
   const idle=reason=>{lastReason=reason;return {action:null,reason};};
   const materials=()=>bridgeMaterials(client.registry,client.inventory.items(),{blockAtState:id=>client.world.Block?.fromStateId(id,0),itemValue:client.options?.bridgeItemValue,reserve:client.options?.bridgeReserve??0,dimension:client.state.dimension});
   const ascentDecision=start=>{
     if(!excavate||goal.y<=start.y)return null;
-    const step=planSafeAscent({position:start,toward:goal,getBlock:p=>client.world.blockAt(p),canDig:routeCanDig(client,{requireHarvest:false}),buildingBlock:materials()[0]?.block,canPlace:p=>editDecision(client,'place',p).allowed,occupied:p=>failed.has(key(p))||[...client.entities.values()].some(e=>e.kind==='player'&&String(e.id)!==String(client.state.entityId)&&e.position&&Math.hypot(e.position.x-p.x-.5,e.position.y-p.y,e.position.z-p.z-.5)<1.2)});
-    if(!step)return null;ascent=step;ascentMode=true;
+    let step=planSafeAscent({position:start,toward:goal,getBlock,maxDetour:3,occupied,digCost:clearanceCost(client),
+      canDig:routeCanDig(client,{requireHarvest:false}),buildingBlock:materials()[0]?.block,
+      canPlace:p=>editDecision(client,'place',p).allowed});
+    if (!step) {
+      const previous=trail.previous(start,occupied);
+      if (!previous) return null;
+      step={destination:previous,retreat:true,from:start,reason:'Return to a verified landing and try another ascent.',
+        action:{skill:'navigate',args:{...previous,range:0,bridge:false,excavate:false,maxDrop:1}}};
+    }
+    ascent=step;ascentMode=true;
     return {priority:20,action:step.action.skill==='dig'?{...step.action,args:{...step.action.args,preservePickaxeTier:2,dropRequired:false}}:step.action,reason:step.reason};
   };
-  const signature=(o,available)=>[o.dimension,key(floor(o.self.position)),client.protection?.revision,client.inventory.revision,o.self.health,available,...failed.keys(),...[...client.entities.values()].filter(e=>e.kind==='player'&&String(e.id)!==String(client.state.entityId)&&e.position).map(e=>String(e.id)+':'+key(floor(e.position))).sort()].join('/');
+  const signature=(o,available)=>[o.dimension,key(floor(o.self.position)),client.protection?.revision,client.inventory.revision,client.options?.movementStyle,o.self.health,available,...failed.keys(),...[...client.entities.values()].filter(e=>e.kind==='player'&&String(e.id)!==String(client.state.entityId)&&e.position).map(e=>String(e.id)+':'+key(floor(e.position))).sort()].join('/');
   return {
     react(o) {
       activeResource=null;ascent=null;
@@ -38,6 +50,7 @@ export function createNavigationGoal({ client, position, range=1, bridge=true, e
       }
       if(client.state.onGround && ['x','y','z'].every(k=>Math.abs(start[k]-goal[k])<=range))return null;
       if(!client.state.onGround)return idle("Before planning, wait for a steady support.");
+      if (excavate) trail.observe(start);
       for(const [k,v] of failed)if(v.until<=clock())failed.delete(k);
       if(ascentMode){const next=ascentDecision(start);if(next)return next;ascentMode=false;}
       const available=bridge?Math.min(256,materials().reduce((n,b)=>n+b.count,0)):0;
@@ -49,11 +62,10 @@ export function createNavigationGoal({ client, position, range=1, bridge=true, e
         const view=readRouteWorld(client.world), revision=view.getRevision(), isCurrent=()=>view.getRevision()===revision;
         const signal=AbortSignal.any([client.connectionAbort.signal,AbortSignal.timeout(2500)]);
         const job={token};pending=job;
-        const occupied=p=>failed.has(key(p))||[...client.entities.values()].some(e=>e.kind==='player'&&e.gameMode!==3&&String(e.id)!==String(client.state.entityId)&&e.position&&Math.abs(e.position.y-p.y)<1.8&&Math.hypot(e.position.x-(p.x+.5),e.position.z-(p.z+.5))<.8);
         Promise.resolve().then(()=>planner({start,goal,range,getBlock:view.getBlock,occupied,maxDistance:32,maxNodes:4096,maxDrop:3,
           fallPolicy:{health:o.self.health??20,minHealthAfter:client.options?.fallHealthReserve??6,maxDamage:client.options?.maxFallDamage??6},
           bridgeBudget:bridge?Math.max(available,32):0,canPlace:p=>editDecision(client,'place',p).allowed,
-          canDig:excavate?routeCanDig(client):()=>false,edgeCost:client.navigationPolicy?.cost,allowPartial:true,signal}, {getRevision:view.getRevision}))
+          canDig:excavate?routeCanDig(client):()=>false,edgeCost:groundCost(client,view.getBlock),allowPartial:true,signal}, {getRevision:view.getRevision}))
           .then(plan=>{ready={token,plan,isCurrent};},error=>{ready={token,error:String(error.message),retryAt:clock()+1000,isCurrent};})
           .finally(()=>{if(pending===job)pending=null;client.emit('planningReady');});
         return idle("Core is counting a safe path.");
@@ -87,7 +99,15 @@ export function createNavigationGoal({ client, position, range=1, bridge=true, e
     recordResult(event,action) {
       if(event.outcome==='failure'&&!activeResource){failureView=ready?.isCurrent;const next=recovery.decide({code:event.failure?.code||'BLOCKED',goalId:key(goal),contextRevision:recoveryContext||''});if(next.status==='blocked')blockedContext=recoveryContext;}
       if(event.outcome==='success'&&client.state.onGround)recovery.confirmSafe(client.state.position);
-      if(ascent){if(event.outcome==='failure'){if(failed.size>=64)failed.delete(failed.keys().next().value);failed.set(key(ascent.destination),{until:clock()+10000});ascentMode=false;}ascent=null;ready=null;return;}
+      if(ascent){
+        const avoid=event.outcome==='failure'?ascent.destination:event.outcome==='success'&&ascent.retreat?ascent.from:null;
+        if(avoid){
+          if(failed.size>=64)failed.delete(failed.keys().next().value);
+          failed.set(key(avoid),{until:clock()+10000});
+          ascentMode=false;
+        }
+        ascent=null;ready=null;return;
+      }
       if(activeResource){activeResource.recordResult?.(event,action);activeResource=null;ready=null;return;}
       if(action?.skill==='navigate'&&issued){
         if(event.outcome==='failure'){

@@ -8,8 +8,9 @@ import {traceVisibility} from '../packages/omconnect/src/visibility.js';
 import { smeltingRecipe, fuelItems } from '../packages/omconnect/src/crafting.js';
 import { blockEvidenceValue } from '../packages/omconnect/src/failures.js';
 import {piglinAngerRisk} from '../packages/omconnect/src/bartering.js';
-import {remainingDurability} from '../packages/omconnect/src/equipment.js';
-import {bridgeMaterials} from '../packages/omconnect/src/movement.js';
+import {clearanceCost,remainingDurability} from '../packages/omconnect/src/equipment.js';
+import {bridgeMaterials,isRouteTerrain} from '../packages/omconnect/src/movement.js';
+import {createSafeTrail,planSafeAscent} from '../packages/omconnect/src/ascent.js';
 import {planResourcePillar,constructionSoil} from './elevated-access.js';
 
 const key = p => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
@@ -109,8 +110,13 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
   const releaseClaim = () => { if(claim){peer?.release(claim);claim=null;} };
   let state = { status: 'waiting', stage: basicStages[0], reason: "Waiting for observation.", targets: goal, completed: [], knownResources: 0, lastFailure: null };
   const getBlock = p => {const id=key(p);if(!blockCache.has(id))blockCache.set(id,client?.world?.blockAt(p)??null);return blockCache.get(id);};
+  const trail = createSafeTrail(getBlock), deadEnds = new Map();
+  let pendingRetreat=null;
+  const occupied = p => (o.entities||[]).some(e=>e.kind==='player' && e.gameMode!==3 &&
+    String(e.id)!==String(client?.state?.entityId) && e.position &&
+    Math.abs(e.position.y-p.y)<1.8 && Math.hypot(e.position.x-p.x-.5,e.position.z-p.z-.5)<.8);
   const actionKey = action => action.skill + ':' + JSON.stringify(action.args);
-  const routeStamp=(from,to)=>[from,to].flatMap(p=>{
+  const routeStamp=(...points)=>points.flatMap(p=>{
     const cells=[];for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)for(let dy=-1;dy<=2;dy++){
       const b=getBlock({x:p.x+dx,y:p.y+dy,z:p.z+dz});cells.push(b?.stateId??b?.name??null);
     }return cells;
@@ -162,6 +168,32 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     return true;
   });
   const hasPickaxe = min => pickaxes.slice(min).some(n => count(o, n));
+  // The executor may select another equivalent recipe. Track the requested
+  // output across recipe ids, independent of unrelated pickups and clock ticks.
+  const craftAttempts = new Map();
+  let proposedCraft;
+  const craftContext = item => {
+    const recipes=recipesFor(item);
+    const inputs=new Set(recipes.flatMap(r=>r.ingredients.flatMap(g=>g.choices)));
+    const stations=new Set(recipes.map(r=>r.station).filter(Boolean));
+    const nearby=(o.world?.sampledBlocks||[]).filter(b=>stations.has(b.name)&&stationInRange(b))
+      .map(b=>b.name+'/'+key(b.position)).sort();
+    return {owned:count(o,item),inputs:[...inputs].map(id=>count(o,id)),stations:nearby.join('|'),full:o.self.freeInventorySlots===0};
+  };
+  function refreshCraftAttempts() {
+    for (const [item,attempt] of craftAttempts) {
+      const before=attempt.context, now=craftContext(item);
+      // Consuming ingredients without producing anything is not a reason to
+      // spend another batch. A replenishment, new station or output is.
+      if (before.owned===now.owned && before.stations===now.stations && !(before.full&&!now.full) &&
+          !now.inputs.some((n,i)=>n>before.inputs[i])) {
+        attempt.context=now;
+        continue;
+      }
+      failures.delete(attempt.id);
+      craftAttempts.delete(item);
+    }
+  }
   const sourceCache = new Map(), observedByBlock = new Map();
   const sourceDistance=p=>distance(p,o.self.position)+Math.max(0,p.y-o.self.position.y-3)*4;
   const knownSources = item => {
@@ -225,7 +257,14 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
   }
   let awaitingDecision = false;
   const updateMemory = () => {
-    if (dimension !== o.dimension) { releaseClaim(); failures.clear(); failedStations.clear(); state.lastFailure=null; memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length = 0; pendingStep = null; heading = null; elevation=null; dimension = o.dimension; }
+    if (dimension !== o.dimension) {
+      releaseClaim();
+      failures.clear(); failedStations.clear(); craftAttempts.clear(); state.lastFailure=null;
+      memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length=0;
+      trail.clear(); deadEnds.clear(); pendingRetreat=null; pendingStep=null;
+      heading=null; elevation=null; dimension=o.dimension;
+    }
+    refreshCraftAttempts();
     for(const [id,failure]of unreachableRoutes)if(key(o.self.position)!==key(failure.from)||routeStamp(failure.from,failure.to)!==failure.stamp){unreachableRoutes.delete(id);failures.delete(id);}
     if (spatial) for (const b of spatial.entries({ dimension, near: floor(o.self.position) }).slice(0, maxMemory)) {
       if (!memory.has(key(b.position))) memory.set(key(b.position), { name: b.name, position: { ...b.position } });
@@ -244,6 +283,15 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     for (const b of observed) if (finitePoint(b.position) && typeof b.name === 'string') { memory.delete(key(b.position)); memory.set(key(b.position), { name: rid(b.name), position: { ...b.position } }); }
     while (memory.size > maxMemory) memory.delete(memory.keys().next().value);
     const p = floor(o.self.position); if (!visited.some(v => key(v) === key(p))) { visited.push(p); if (visited.length > 512) visited.shift(); }
+    if (client?.world && (o.self.onGround ?? client.state?.onGround) !== false) {
+      trail.observe(p);
+      if (pendingRetreat && key(p)===key(pendingRetreat.to)) {
+        deadEnds.set(key(pendingRetreat.from),pendingRetreat.stamp);
+        if (deadEnds.size>64) deadEnds.delete(deadEnds.keys().next().value);
+      }
+      pendingRetreat=null;
+    }
+    if (pendingStep && key(p)!==key(pendingStep.from)) pendingStep=null;
     for (const stage of basicStages) if (count(o, stage) || ['crafting_table', 'furnace'].includes(stage) && station(rid(stage))) milestones.add(stage);
   };
 
@@ -264,6 +312,48 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     estimates.set(cacheKey, cost); return cost;
   };
 
+  // Provision at the entrance, using carried materials and nearby faces only.
+  // A shortage underground must not recursively launch a second mining trip.
+  function prepareDeepTrip(item) {
+    const tools=client.registry && client.inventory?.items?.() || [];
+    const healthy=pickaxes.slice(1).map(name=>{
+      const worn=tools.filter(t=>{
+        if (rid(t.name)!==rid(name)) return false;
+        const remaining=remainingDurability(t,client.registry);
+        return remaining>1 && remaining<16;
+      }).length;
+      return Math.max(0,count(o,name)-worn);
+    });
+    const strong=healthy.slice(1).reduce((a,b)=>a+b,0);
+    const needsIron=['diamond','raw_gold','redstone'].some(n=>item===rid(n));
+    const ironAvailable=count(o,'iron_ingot')-(goal[rid('iron_ingot')]||0)>=3;
+    const replaceIron=needsIron && !strong && ironAvailable;
+    if (!replaceIron && healthy[0]+strong>=2) return null;
+    const shortage=healthy[0]+strong ? null : {action:null,reason:'The last pickaxe is nearly broken. Prepare a replacement before descending.'};
+
+    const logs=taxonomy.members('logs').filter(id=>catalog.item(id));
+    const wood=taxonomy.members('planks').reduce((n,id)=>n+count(o,id),0) +
+      4*logs.reduce((n,id)=>n+count(o,id),0);
+    const required=(station(rid('crafting_table')) || count(o,'crafting_table') ? 0 : 4) + (count(o,'stick')>=2 ? 0 : 2);
+    if (wood<required) {
+      const visible=preferredMember(logs,true);
+      return visible ? ensure(visible,count(o,visible)+1,[item]) : shortage;
+    }
+
+    const materials=['cobblestone','cobbled_deepslate','blackstone'].map(rid).filter(id=>catalog.item(id));
+    const stone=materials.find(id=>count(o,id)>=3);
+    // Keep an iron-tier pick for ore. Stone handles the bulk of the shaft.
+    const spare=replaceIron || (!stone && ironAvailable && needsIron) ? 'iron_pickaxe' : 'stone_pickaxe';
+    if (!stone && spare==='stone_pickaxe') {
+      const local=materials.sort((a,b)=>count(o,b)-count(o,a)).find(id=>knownSources(id).some(s=>sourceRank(s)===0));
+      if (!local) return shortage;
+      const supply=ensure(local,3,[item]);
+      return supply?.action?.skill==='dig' ? {...supply,reason:'Collect nearby stone for a spare pickaxe before descending.'} : shortage;
+    }
+    const plan=ensure(spare,count(o,spare)+1,[item]);
+    return plan?.action ? {...plan,reason:`Prepare a spare ${spare} before deep mining. ${plan.reason}`} : plan;
+  }
+
   function explore(item, preferred) {
     if (!exploration || !client?.world) return { action: null, reason: `No available source ${item}; Unavailable.` };
     const ore = /(?:diamond|raw_iron|raw_gold|redstone|lapis_lazuli|gold_nugget|quartz|ancient_debris|coal|cobblestone|cobbled_deepslate)$/.test(item), p = floor(o.self.position);
@@ -271,7 +361,11 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     const vein = ore && preferred?.block?.endsWith('_ore') && safeDig(preferred.position)
       && rid(getBlock(preferred.position).name) === preferred.block ? preferred.position : null;
     const destinationY = Math.max((client.world.minY ?? -64)+2,vein?.y ?? levels[item.replace(/^minecraft:/,'')] ?? p.y-8);
-    if (pendingStep && distance(p, pendingStep) < 0.5) pendingStep = null;
+    if (pendingStep && pendingStep.item!==item) pendingStep=null;
+    if (ore && digStaircase && !pendingStep && p.y-destinationY>=12 && hasPickaxe(1)) {
+      const provision=prepareDeepTrip(item);
+      if (provision) return provision;
+    }
     // Before opening a shaft, test a known, walkable descent into a cave.
     // This is based on observed blocks and a complete route, never on an assumed void.
     if (ore && !pendingStep && p.y > destinationY + 3 && (!vein || distance(vein,p)>16)) {
@@ -289,48 +383,79 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     const ascending=!ore&&preferred?.position.y>p.y+2;
     // Staircases remove adjacent headroom, never the supporting block under the bot.
     if ((ascending || ore&&hasPickaxe(0)) && digStaircase) {
-      const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-      if (!heading) heading = dirs[Math.abs([...String(client.options?.username || '')].reduce((a, c) => a + c.charCodeAt(0), 0)) % 4];
-      const ranked = [heading, ...dirs.filter(d => d !== heading)].sort((a, b) => preferred ? distance({ x: p.x + a[0], y: p.y, z: p.z + a[1] }, preferred.position) - distance({ x: p.x + b[0], y: p.y, z: p.z + b[1] }, preferred.position) : 0);
-      const candidates = pendingStep ? [pendingStep] : [
-        ...ranked.map(([dx, dz]) => ({ x: p.x + dx, y: ascending?p.y+1:p.y > destinationY ? p.y - 1 : p.y, z: p.z + dz })),
-        ...(!ascending&&p.y>destinationY?ranked.map(([dx,dz])=>({x:p.x+dx,y:p.y,z:p.z+dz})):[])
-      ];
-      for (const next of candidates) {
-        if (!isFullBlock(getBlock({ ...next, y: next.y - 1 })) || visited.some(v => key(v) === key(next))) continue;
-        // A jump needs clearance above the current head as well as at its destination.
-        const overhead={...p,y:p.y+2};
-        if(ascending&&!isAir(getBlock(overhead))){
-          if(!safeDig(overhead))continue;
-          const opening=response('dig',{...overhead,block:rid(getBlock(overhead).name),dropRequired:false},'Open safe overhead clearance before climbing toward surface resources.');
-          opening.priority=Math.max(priority,81);if(blocked(opening.action))continue;pendingStep=next;return opening;
-        }
-        const cells = []; for (let y = Math.max(p.y + 1, next.y + 1); y >= next.y; y--) cells.push({ ...next, y });
-        if (cells.some(c => !isAir(getBlock(c)) && !safeDig(c))) continue;
-        const cell = cells.find(c => !isAir(getBlock(c)));
-        const result = cell ? response('dig', { ...cell, block: rid(getBlock(cell).name),...(ascending?{dropRequired:false}:{}) }, `Open a supported ${ascending?'ascending':'mining'} passage for ${item}.`) : response('navigate', { ...next, range: 0, maxDrop:1 }, `Follow the supported staircase toward ${ascending?preferred.position.y:destinationY}.`);
-        // Finish opening and entering the step before collecting dirt above it.
-        // Otherwise loot navigation stands on the unfinished support and makes
-        // the final excavation an illegal "dig under yourself" operation.
+      const seen = new Set(visited.map(key));
+      const digCost=clearanceCost(client,preservePickaxeTier);
+      const deadEnd = to => {
+        const stamp=deadEnds.get(key(to));
+        if (!stamp) return false;
+        if (stamp===routeStamp(to)) return true;
+        deadEnds.delete(key(to));
+        return false;
+      };
+      const commit = (to,result) => {
         result.priority=Math.max(priority,81);
-        if (blocked(result.action)) continue;
-        pendingStep = next; heading = [next.x - p.x, next.z - p.z]; return result;
+        pendingStep={from:p,to,item};
+        heading=[to.x-p.x,to.z-p.z];
+        return result;
+      };
+      const clear = q => response('dig',{...q,block:rid(getBlock(q).name),dropRequired:false},
+        'Clear observed terrain for a supported passage.');
+      if (ascending) {
+        const step=planSafeAscent({position:p,toward:preferred.position,getBlock,digCost,maxDetour:3,
+          occupied:q=>(q.y===p.y && seen.has(key(q))) || deadEnd(q) || occupied(q) ||
+            blocked(response('navigate',{...q,range:0,bridge:false,maxDrop:1}).action),
+          canDig:(b,q)=>isRouteTerrain(b) && safeDig(q) && !unreachable.has(key(q)) && !blocked(clear(q).action)});
+        if (step) {
+          const result = step.action.skill==='dig' ? clear(floor(step.action.args)) : response('navigate',step.action.args,step.reason);
+          result.reason=step.reason;
+          return commit(step.destination,result);
+        }
+      } else {
+        const dirs = [[1,0],[0,1],[-1,0],[0,-1]];
+        if (!heading) heading=dirs[[...String(client.options?.username||'')].reduce((a,c)=>a+c.charCodeAt(0),0)%4];
+        const ranked = [heading,...dirs.filter(([x,z])=>x!==heading[0] || z!==heading[1])];
+        const options=[];
+        // Complete a partially cleared step first. Otherwise prefer descent, then
+        // minimize the actual break time among equally useful directions.
+        for (const y of p.y>destinationY?[p.y-1,p.y]:[p.y]) {
+          for (const [dx,dz] of ranked) {
+            const to={x:p.x+dx,y,z:p.z+dz};
+            if (seen.has(key(to)) || occupied(to) || !isFullBlock(getBlock({...to,y:y-1}))) continue;
+            const cells=[];
+            for (let h=p.y+1;h>=y;h--) if (!isAir(getBlock({...to,y:h}))) cells.push({...to,y:h});
+            if (cells.some(q=>!safeDig(q) || unreachable.has(key(q)))) continue;
+            const q=cells[0], b=q && getBlock(q);
+            const resource=b && sourcesByItem.get(item)?.some(s=>s.block===rid(b.name));
+            const result = !q ? response('navigate',{...to,range:0,bridge:false,maxDrop:1},`Follow the supported staircase toward ${destinationY}.`)
+              : resource || !isRouteTerrain(b) ? response('dig',{...q,block:rid(b.name)},`Mine a supported step for ${item}.`) : clear(q);
+            if (blocked(result.action)) continue;
+            if (pendingStep && key(pendingStep.to)===key(to)) return commit(to,result);
+            const cost=cells.reduce((sum,c)=>sum+digCost(getBlock(c)),0);
+            options.push({to,result,cost,distance:preferred?distance(to,preferred.position):0});
+          }
+        }
+        const best=options.sort((a,b)=>a.to.y-b.to.y || a.distance-b.distance || a.cost-b.cost)[0];
+        if (best) return commit(best.to,best.result);
       }
       pendingStep = null;
-      // A flooded/unknown dead end is a reason to backtrack, not to stand forever
-      // at the bottom. The native executor can clear safe headroom on this known
-      // staircase; it still refuses liquids, unknown cells and valuable blocks.
-      const observedExits=[];
+      const retreat = to => response('navigate',{...to,range:0,bridge:false,excavate:true,maxDrop:1},
+        'Return to a verified landing and try another passage.');
+      const unavailable = to => deadEnd(to) || occupied(to) || blocked(retreat(to).action);
+      const previous=trail.previous(p,unavailable);
+      if (previous) {
+        pendingRetreat={from:p,to:previous,stamp:routeStamp(p)};
+        const result=retreat(previous);
+        result.priority=Math.max(priority,81);
+        return result;
+      }
+      // A new reactor may have no trail. Retain the bounded search for an observed exit.
+      const exits=[];
       for(let y=p.y+1;y<=p.y+4;y++)for(let x=p.x-4;x<=p.x+4;x++)for(let z=p.z-4;z<=p.z+4;z++){
-        const v={x,y,z};if(isAir(getBlock(v))&&isAir(getBlock({...v,y:y+1}))&&isFullBlock(getBlock({...v,y:y-1})))observedExits.push(v);
+        const v={x,y,z};
+        if(isAir(getBlock(v))&&isAir(getBlock({...v,y:y+1}))&&isFullBlock(getBlock({...v,y:y-1}))) exits.push(v);
       }
-      observedExits.sort((a,b)=>distance(a,p)-distance(b,p));
-      const exits=[...visited.filter(v=>v.y===p.y+1&&Math.hypot(v.x-p.x,v.z-p.z)<=1.5).reverse(),...observedExits]
-        .filter(v=>isFullBlock(getBlock({...v,y:v.y-1})));
-      for(const exit of exits){
-        const result=response('navigate',{...exit,range:0,bridge:false,excavate:true,maxDrop:2},"Go back to a certain step from the impasse and pick another way.");
-        result.priority=Math.max(priority,81);if(!blocked(result.action))return result;
-      }
+      const exit=exits.sort((a,b)=>distance(a,p)-distance(b,p)).find(v=>!unavailable(v));
+      if (exit) return {...retreat(exit),priority:Math.max(priority,81)};
     }
     const searchOptions = { position: p, getBlock, mode: ore ? 'ores' : 'surface', visited, radius: 24, maxNodes: 800, maxCandidates: 8, maxDrop:1, candidateCost: target => learnedCost({skill:'navigate',args:{...target,range:0}}) + (preferred ? Math.max(0, 24 + distance(target, preferred.position) - distance(p, preferred.position)) / 3 : 0) };
     const search = explorationPlanner ? explorationPlanner.poll({ ...searchOptions, context: item + ':' + (preferred ? key(preferred.position) : '') }) : planExploration(searchOptions);
@@ -490,16 +615,22 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       }
       return explore(item, sources[0]);
     }
+    const attempt=craftAttempts.get(item);
+    const stalled=attempt && (attempt.success || attempt.attempts>=2);
     const recipes = recipesFor(item).map(recipe => {
       const batches = Math.ceil(missing / recipe.output.count);
       const chosenIngredients=new Map();
       for(const g of recipe.ingredients){const item=[...g.choices].sort((a,b)=>estimate(a,g.count*batches+(chosenIngredients.get(a)||0),next)-estimate(b,g.count*batches+(chosenIngredients.get(b)||0),next))[0];chosenIngredients.set(item,(chosenIngredients.get(item)||0)+g.count*batches);}
       const requirements=[...chosenIngredients].map(([item,count])=>({item,count}));
-      const action={skill:'craft',args:{item,count:Math.min(64,missing),...(typeof recipe.id==='string'?{recipeId:recipe.id}:{})}};
-      return { recipe, requirements, score: requirements.reduce((n, r) => n + estimate(r.item, r.count, next), 0) + learnedCost(action) + (blocked(action)?1e5:0) };
+      const action={skill:'craft',args:{item,count:Math.min(64,missing),recipeId:recipe.id,gather:false}};
+      return { recipe, action, requirements, score: requirements.reduce((n, r) => n + estimate(r.item, r.count, next), 0) + learnedCost(action) };
     }).sort((a, b) => a.score - b.score);
     if (!recipes.length) return { action: null, reason: `There is no supported way to get ${item}.` };
-    const chosen = recipes[0];
+    // A cooldown must not turn a ready recipe into a search for another tree species.
+    const chosen = recipes.find(r=>r.requirements.every(g=>count(o,g.item)>=g.count) && !blocked(r.action)) ?? recipes[0];
+    if (stalled && (!chosen.recipe.station || station(chosen.recipe.station))) {
+      return {action:null,reason:`No confirmed gain of ${item}. Waiting for new ingredients, inventory space or a different workstation.`};
+    }
     const entry=trace.findLast(t=>t.item===item);if(entry){entry.recipeId=chosen.recipe.id;entry.ingredients=chosen.requirements;entry.alternatives=recipes.slice(0,4).map(r=>({recipeId:r.recipe.id,cost:r.score}));}
     // Collect a batch before returning to the workstation. Walking back after
     // every mined block prevented an excavation from ever advancing.
@@ -508,13 +639,13 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       const dependency = ensure(chosen.recipe.station, 1, next); if (dependency) return dependency;
       return response('ensureStation', { station: chosen.recipe.station.replace(/^minecraft:/, ''), gather: false }, "Set up the required workstation.");
     }
-    return response('craft', { item, count: Math.min(64, missing), recipeId: chosen.recipe.id, gather:false }, `Craft ${item} from confirmed supplies and a usable workstation.`);
+    return response('craft', chosen.action.args, `Craft ${item} from confirmed supplies and a usable workstation.`);
   }
 
   const reactor = { id: 'overmind:survival', apiVersion: 1, failureScope: 'action', managesRetries: Boolean(actionEvidence),
     react(observation) {
       countCache.clear();blockCache.clear();
-      o = observation; selected = null;
+      o = observation; selected = null; proposedCraft=null;
       if (!finitePoint(o.self?.position) || o.self.health == null || o.self.health <= 0) return { action: null, reason: "Survival is waiting for a live bot and position." };
       evaluations = 0; estimates = new Map(); trace = []; learnedCosts.clear(); evidenceChecks.clear(); updateMemory();
       sourceCache.clear(); observedByBlock.clear();
@@ -544,6 +675,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
         state.deferred.push({item, reason:result.reason});
       }
       selected = result.action;
+      if (selected?.skill==='craft') proposedCraft={id:actionKey(selected),context:craftContext(selected.args.item)};
       state = { ...state, status: result.action ? 'progressing' : 'blocked', reason: result.reason, plan: trace };
       return result;
     },
@@ -552,6 +684,12 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       if (!action || result.outcome === 'cancelled') return;
       if (action.skill === 'navigate') explorationPlanner?.invalidate();
       const id = actionKey(action);
+      if (proposedCraft?.id===id && ['failure','success'].includes(result.outcome) && !isTransientFailure(result.failure?.code)) {
+        const item=action.args.item, previous=craftAttempts.get(item);
+        craftAttempts.set(item,{...proposedCraft,attempts:(previous?.attempts||0)+1,success:result.outcome==='success'});
+        if (craftAttempts.size>64) craftAttempts.delete(craftAttempts.keys().next().value);
+        proposedCraft=null;
+      }
       if (result.outcome === 'failure') {
         const missing = result.failure?.evidence?.facts?.missingStation;
         if (result.failure?.code === 'INSUFFICIENT_RESOURCES' && ['minecraft:crafting_table','minecraft:furnace'].includes(missing)) {
@@ -566,9 +704,11 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
           if (failures.size > 256) failures.delete(failures.keys().next().value);
           return;
         }
-        // Structured transport failures use the evidence memory. Legacy adapters
-        // keep their existing route cache until they can supply certificates.
-        if(!result.failure&&action.skill==='navigate'&&client?.world&&finitePoint(action.args)&&o?.self?.position&&/route|path/i.test(result.detail||'')){
+        // A failed return to an observed landing needs a changed approach.
+        // Preserve the same terrain check for legacy route errors.
+        const failedReturn=action.args?.excavate===true && result.failure?.code==='NO_PATH';
+        if(action.skill==='navigate' && client?.world && finitePoint(action.args) && o?.self?.position &&
+            (failedReturn || (!result.failure && /route|path/i.test(result.detail||'')))){
           const from=floor(client.state?.position||o.self.position),to=floor(action.args);
           unreachableRoutes.set(id,{from,to,revision:client.world.revision,stamp:routeStamp(from,to)});
           while(unreachableRoutes.size>256)unreachableRoutes.delete(unreachableRoutes.keys().next().value);
@@ -581,7 +721,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
           unreachable.set(key(action.args), {position, origin, actionId:id, from:{...o.self.position}, block:getBlock(position)?.name,
             stamp:client?.world ? routeStamp(origin,position) : null});
           while (unreachable.size > 256) unreachable.delete(unreachable.keys().next().value);
-        } else if (actionEvidence && o?.dimension) {
+        } else if (actionEvidence && o?.dimension && action.skill!=='craft' && !failedReturn) {
           // Local approach failures already have a terrain stamp. A second timer
           // would hide a newly opened approach from the resource planner.
           actionEvidence.record({agentId:evidenceAgent,dimension:o.dimension,action,failure:result.failure||{code:'ACTION_FAILED'}});

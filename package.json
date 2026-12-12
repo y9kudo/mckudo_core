@@ -1,6 +1,6 @@
 {
   "name": "overmindmc",
-  "version": "1.0.0-Arthas-beta2",
+  "version": "1.0.0-Arthas-beta3",
   "description": "Minecraft Java agent platform with visual programs, 3D debugging, resource planning and independent OMConnect execution",
   "author": "y9kudo",
   "license": "MIT",

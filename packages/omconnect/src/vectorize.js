@@ -9,7 +9,7 @@ export {collisionShapes,bodyBounds,supportAt,BODY_POSES} from './traversal.js';
 export {predictMotion,createMotionProgress} from './motion-v2.js';
 export {createNavigationRecovery,NAVIGATION_FAILURE_CODES} from './navigation-recovery.js';
 
-export const OMVECTORIZE = Object.freeze({ name: 'OMVectorize', author: 'y9kudo', version: '1.0.0-Arthas-beta2', versionName: 'Version Arthas', displayVersion: 'v1.0.0Arthas-beta2', modes: ['ground','swim','elytra'], predictions: ['elytra'] });
+export const OMVECTORIZE = Object.freeze({ name: 'OMVectorize', author: 'y9kudo', version: '1.0.0-Arthas-beta3', versionName: 'Version Arthas', displayVersion: 'v1.0.0Arthas-beta3', modes: ['ground','swim','elytra'], predictions: ['elytra'] });
 const axes = ['x', 'y', 'z'];
 const valid = p => p && axes.every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const distance = (a,b) => Math.hypot(...axes.map(k=>a[k]-b[k]));

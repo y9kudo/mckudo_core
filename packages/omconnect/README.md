@@ -1,8 +1,8 @@
 # OMConnect
 
-**Independent Minecraft Java client · Version Arthas · `1.0.0-Arthas-beta2` · Created by y9kudo · MIT.**
+**Independent Minecraft Java client · Version Arthas · `1.0.0-Arthas-beta3` · Created by y9kudo · MIT.**
 
-This checkout starts the V2 navigation migration. Build its independent installation archive with `npm.cmd pack --ignore-scripts` from this directory. Existing client APIs remain available; the new navigation APIs are additive.
+Ground navigation uses `movementStyle: 'natural'` by default. Choose `'classic'` for the previous steering behavior. Build its independent installation archive with `npm.cmd pack --ignore-scripts` from this directory. Existing client APIs remain available; the new navigation APIs are additive.
 
 OMConnect connects agents to Java servers, records authoritative world/inventory observations and executes actions through ordinary protocol packets. It includes collision/medium physics, containers, equipment, protection and player tracking. It does not import Mineflayer or the OvermindMC planning kernel.
 
@@ -10,10 +10,10 @@ OMVectorize supplies ground routes, swimming, body clearance and elytra trajecto
 
 ## Install a local build
 
-Use Node.js 24. Build `omconnect-1.0.0-Arthas-beta2.tgz`, copy it to your application's folder and run:
+Use Node.js 24. Build `omconnect-1.0.0-Arthas-beta3.tgz`, copy it to your application's folder and run:
 
 ```powershell
-npm.cmd install .\omconnect-1.0.0-Arthas-beta2.tgz
+npm.cmd install .\omconnect-1.0.0-Arthas-beta3.tgz
 ```
 
 Installation resolves dependencies through npm. Publication of this development build is separate from building the archive; the package is not published to the npm registry.
@@ -41,10 +41,10 @@ This gathers a reachable member of the observed logs class. It is not an autonom
 
 ## Versions and authentication
 
-Native high-level profiles cover Java **1.21/1.21.1**, with live tests on **1.21.1**. The version API exposes transport/catalog availability separately from native actions. All 30 installed transport families pass movement codec round trips; that does not certify every action on every server version. A separately supplied 26.3 profile is experimental.
+Native high-level profiles cover **Java 1.21 and 1.21.1**. The version API reports the available transport, catalog and native actions separately. A separately supplied 26.3 profile is experimental.
 
 ```js
-import { createVersionAPI, versionSupport, detectServerVersion } from 'omconnect';
+import { createVersionAPI, versionSupport } from 'omconnect';
 console.log(versionSupport('1.16.5'));
 const api = createVersionAPI('1.16.5');
 console.log(api.capabilities());
@@ -62,13 +62,4 @@ Regions and observed building evidence restrict excavation. A bounded section in
 
 Ground routes include supported jumps/descents and verified bridges. Unknown chunks are never treated as air. Flight and portal actions require the relevant observed equipment, geometry and confirmations. [Flight and storage](docs/FLIGHT-AND-STORAGE.md) · [Fall rescue](docs/FALL-RESCUE.md) · [Dragon combat](docs/DRAGON-COMBAT.md).
 
-## Development
-
-```powershell
-npm.cmd ci
-npm.cmd test
-```
-
-The full repository additionally checks public TypeScript declarations, packed-package imports and documentation links. Release archives exclude world data, account caches and raw local logs.
-
-[License](LICENSE) · [Changelog](CHANGELOG.md).
+[Project test report](https://github.com/y9kudo/mckudo_core/blob/main/docs/TEST-REPORT.md) · [License](LICENSE) · [Changelog](CHANGELOG.md).

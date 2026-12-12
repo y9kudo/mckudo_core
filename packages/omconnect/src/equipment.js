@@ -29,3 +29,18 @@ export function chooseMiningTool(registry, block, items, { held = null, onGround
   selected.sort((a,b) => a.milliseconds - b.milliseconds || Number(b.item?.slot === held?.slot) - Number(a.item?.slot === held?.slot));
   return selected[0] ?? null;
 }
+
+/** Compare clearance routes using the executor's tool choice, once per material per decision. */
+export function clearanceCost(client,preservePickaxeTier=2) {
+  const costs=new Map();
+  let items;
+  return block=>{
+    if (!costs.has(block.name)) {
+      const tool=client?.registry && client.inventory?.items && block.diggable && chooseMiningTool(
+        client.registry,block,items??=client.inventory.items(),{requireHarvest:false,preservePickaxeTier:preservePickaxeTier||undefined});
+      const duration=Number.isFinite(tool?.milliseconds)?tool.milliseconds:Math.max(.1,block.hardness??1)*1000;
+      costs.set(block.name,duration);
+    }
+    return costs.get(block.name);
+  };
+}

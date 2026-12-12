@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { performance } from 'node:perf_hooks';
 import { planRouteAsync,planRouteToAnyAsync, readRouteWorld, isAir, isFullBlock, isHazard } from './navigation.js';
 import {leaseNavigationRoute} from './route-lease.js';
+import {groundCost} from './ground-preference.js';
 import { weaponProfile, shieldFaces } from './combat.js';
 import {executeCombat,combatGeometry} from './combat-runtime.js';
 import { solveAim } from './projectiles.js';
@@ -131,7 +132,7 @@ async function approach(c, position, signal, {forPlacement=false,preferFlight=fa
     while(remaining.length){
       const view=readRouteWorld(c.world),revision=view.getRevision(),start=floor(c.state.position);
       const occupied=p=>[...c.entities.values()].some(e=>e.kind==='player'&&e.gameMode!==3&&String(e.id)!==String(c.state.entityId)&&e.position&&Math.abs(e.position.y-p.y)<1.8&&Math.hypot(e.position.x-p.x-.5,e.position.z-p.z-.5)<.8);
-      const route=await planRouteToAnyAsync({start,goals:remaining,getBlock:view.getBlock,occupied,edgeCost:c.navigationPolicy?.cost,canDig:excavate?routeCanDig(c):()=>false,maxNodes:6000,maxDistance:128,maxDrop,fallPolicy,signal},{getRevision:view.getRevision});
+      const route=await planRouteToAnyAsync({start,goals:remaining,getBlock:view.getBlock,occupied,edgeCost:groundCost(c,view.getBlock),canDig:excavate?routeCanDig(c):()=>false,maxNodes:6000,maxDistance:128,maxDrop,fallPolicy,signal},{getRevision:view.getRevision});
       c.metrics.approachSearches=(c.metrics.approachSearches||0)+1;
       if(route.status!=='planned')break;
       const p=route.selectedGoal,index=remaining.findIndex(q=>q.x===p.x&&q.y===p.y&&q.z===p.z);remaining.splice(index,1);

@@ -4,11 +4,31 @@ import {confirmedReturn} from './expedition-evidence.js';
 export function createCampaignJournal({clock=Date.now,stallAfterMs=120000,maxEntries=128,objective='enter-end'}={}){
   if(typeof clock!=='function'||!Number.isInteger(stallAfterMs)||stallAfterMs<1000||stallAfterMs>3600000||!Number.isInteger(maxEntries)||maxEntries<1||maxEntries>1024||!['enter-end','defeat-dragon','visit-nether','exit-end'].includes(objective))throw new Error("Campaign journal: Uncorrect settings.");
   const startedAt=clock();let progressAt=startedAt,stage=null,fingerprint=null,last=null;const entries=[];
+  let verticalScope, lastY;
+  const landings=new Set();
   const observe=({scenario,self,inventory={},endgame={}})=>{
     const now=clock();
-    // Coordinates are excluded: walking in circles is not campaign progression.
+    // A return climb can retrace a descent. Credit each grounded level once in
+    // each direction, independently of inventory churn and horizontal movement.
+    const scope=JSON.stringify([scenario.current,self.dimension]);
+    if(scope!==verticalScope){verticalScope=scope;lastY=undefined;landings.clear();}
+    const y=self.health>0 && self.onGround!==false && Number.isFinite(self.position?.y)
+      ? Math.floor(self.position.y) : undefined;
+    let vertical=false;
+    if(y!==undefined){
+      if(lastY!==undefined && lastY!==y){
+        const id=Math.sign(y-lastY)+'/'+y;
+        if(landings.size<2048 && !landings.has(id)){landings.add(id);vertical=true;}
+      }
+      lastY=y;
+    }
     const next=JSON.stringify([scenario.current,scenario.completed,self.dimension,Object.entries(inventory).filter(([,n])=>n>0).sort(([a],[b])=>a.localeCompare(b)),(endgame.crystals??[]).map(c=>c.entityId).sort(),endgame.dragonDeath?.confirmed===true]);
-    if(next!==fingerprint){fingerprint=next;progressAt=now;entries.push({at:now,stage:scenario.current,completed:[...scenario.completed],dimension:self.dimension});if(entries.length>maxEntries)entries.shift();}
+    if(next!==fingerprint || vertical){
+      fingerprint=next;
+      progressAt=now;
+      entries.push({at:now,stage:scenario.current,completed:[...scenario.completed],dimension:self.dimension,...(y!==undefined?{y}:{})});
+      if(entries.length>maxEntries)entries.shift();
+    }
     stage=scenario.current;
     const dragon = endgame.dragonDeath?.confirmed === true && endgame.dragonDeath?.ownDamageConfirmed === true;
     const proof = objective === 'exit-end'

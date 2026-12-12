@@ -1,0 +1,54 @@
+# OvermindMC test report
+
+## Arthas beta3
+
+The local Windows run used Node.js 24.19.0. All **858 tests passed**, with zero failures, cancellations or skips. The TypeScript consumer checks, example configuration validation and offline navigation benchmark also passed.
+
+Both beta3 archives passed the release checks and the consumer assertions in a separate project. The offline npm cache lacked the Three.js registry entry, so the local install supplied a tarball repacked from the installed three@0.186.1 dependency. The standard registry install runs in GitHub Actions.
+
+| Area | Observed behavior |
+| --- | --- |
+| Route selection | On the ten-block cliff fixture the natural planner moves inland and the classic planner stays on the rim. The shortcut check preserves the detour. |
+| Look and steering | The view leads a turn, the ground target stays inside a checked corridor, and the camera anticipates a rise or drop. |
+| Momentum | Higher forward speed initiates braking sooner. Facing away from the travel direction prevents sprint jumping. |
+| Footing | Simulated physics crosses a one-block-wide ridge crouched, with no sprint or jump, and releases crouch at the destination. |
+| Dynamic obstacles | A passing player clears the lane during a short wait. Closing a door behind the agent does not restart the route. An initially ungrounded contact sample is reconciled before replanning. |
+| Mining | Recovery scenarios cover blocked ceilings, lateral clearance, replanning after a hazard appears, unusable landings, spare tools and unchanged crafting outcomes. |
+| Progress | Grounded levels count once in each direction per stage and dimension. Repeated loops cannot keep the campaign timer alive indefinitely. |
+
+The offline benchmark completed eight concurrent planners. A changed obstacle invalidated one cached plan and required a second search. The regional cost update expanded two nodes after the initial 1,001-node search. These are planning measurements. They do not measure connection latency, server corrections or time spent walking in a live world.
+
+### Reproduce
+
+From the repository root, install the locked dependencies and run the checks.
+
+```powershell
+npm.cmd ci --ignore-scripts
+npm.cmd run check
+npm.cmd run test:types
+npm.cmd run check:english
+npm.cmd run benchmark:navigation
+npm.cmd run release:check
+npm.cmd run test:package
+```
+
+The package check installs both installation archives in a separate consumer. Use `npm.cmd run test:package -- --offline` with a populated npm cache. For a focused run use the following command.
+
+```powershell
+node --test packages/omconnect/test/navigation-beta3.test.js packages/omconnect/test/navigation-resilience.test.js test/navigation-settings.test.js test/mining-recovery.test.js test/campaign-journal.test.js
+```
+
+### Scope
+
+The movement tests exercise the local controller and deterministic world fixtures. No live Minecraft run was performed for this beta3 report. Protocol codec coverage does not establish gameplay support on every Minecraft version. A fresh autonomous Survival campaign and an independently confirmed Ender Dragon victory remain separate acceptance criteria.
+
+[GitHub Actions runs](https://github.com/y9kudo/mckudo_core/actions/workflows/ci.yml) show the status of each platform and release job. The [quality policy](QUALITY.md) describes the distinction between local tests and gameplay evidence.
+
+## Earlier releases
+
+The beta1 README reported 623 passing local tests. Its original evidence is preserved at the beta1 revision.
+
+- [Beta1 validation and navigation](https://github.com/y9kudo/mckudo_core/blob/7b81a6294d664110f9ce2cfa1f312e0c811a8a17/docs/results/arthas-beta1-validation-2026-10-15.md)
+- [Beta1 tracking follow-up](https://github.com/y9kudo/mckudo_core/blob/7b81a6294d664110f9ce2cfa1f312e0c811a8a17/docs/results/arthas-beta1-pvp-tracking-2026-10-15.md)
+- [Beta1 elevated-resource trial](https://github.com/y9kudo/mckudo_core/blob/7b81a6294d664110f9ce2cfa1f312e0c811a8a17/docs/results/sky-diamond-2026-10-15.md)
+- [Beta2 development measurements](releases/1.0.0-Arthas-beta2.md)

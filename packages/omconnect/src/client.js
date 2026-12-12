@@ -28,19 +28,20 @@ import {decideFallRescue} from './fall-safety.js';
 import {OMHumanize} from './humanize.js';
 import { EntityMotion } from './entity-motion.js';
 
-export const OMCONNECT = Object.freeze({ name: 'OMConnect', version: '1.0.0-Arthas-beta2', versionName: 'Version Arthas', displayVersion: 'v1.0.0Arthas-beta2', author: 'y9kudo', apiVersion: 1, minecraftVersions: NATIVE_VERSIONS, authentication: ['offline', 'microsoft'] });
+export const OMCONNECT = Object.freeze({ name: 'OMConnect', version: '1.0.0-Arthas-beta3', versionName: 'Version Arthas', displayVersion: 'v1.0.0Arthas-beta3', author: 'y9kudo', apiVersion: 1, minecraftVersions: NATIVE_VERSIONS, authentication: ['offline', 'microsoft'] });
 export class OMConnect extends EventEmitter {
   constructor(options = {}, { createProtocolClient, physics = stepPhysics, versionProfile = null,navigationBackend=null } = {}) {
     super();
     if (createProtocolClient!==undefined&&typeof createProtocolClient !== 'function' || typeof physics !== 'function') throw new Error("Components: createProtocolClient and physics must be functions.");
     this.createProtocolClient = createProtocolClient; this.physics = physics; this.skills = new Map(); this.trace = [];
-    this.options = { host: '127.0.0.1', port: 25565, username: 'Alice', version: '1.21.1', auth: 'offline', viewDistance: 24, connectTimeoutMs: 20000, fallSafety:true, humanizeMode:false, ...options };
+    this.options = { host: '127.0.0.1', port: 25565, username: 'Alice', version: '1.21.1', auth: 'offline', viewDistance: 24, connectTimeoutMs: 20000, fallSafety:true, humanizeMode:false, movementStyle:'natural', ...options };
     versionProfile??=resolveVersionProfile(this.options.version);
     this.fallSafety={highestY:null,active:null,cooldownUntil:0};
     this.protection = new OMProtection(this.options.protection);
     const o = this.options;
     if(typeof o.fallSafety!=='boolean')throw new Error('fallSafety: boolean.');
     if(typeof o.humanizeMode!=='boolean')throw new Error('humanizeMode: boolean.');
+    if(!['natural','classic'].includes(o.movementStyle))throw new Error('movementStyle must be natural or classic.');
     if (o.maxDrop !== undefined && (!Number.isInteger(o.maxDrop) || o.maxDrop < 1 || o.maxDrop > 32)) throw new Error('maxDrop: 1–32.');
     for (const key of ['fallHealthReserve', 'maxFallDamage']) if (o[key] !== undefined && (!Number.isFinite(o[key]) || o[key] < 0 || o[key] > 20)) throw new Error(`${key}: 0–20.`);
     if(versionProfile&&(versionProfile.version!==o.version||typeof versionProfile.loadRegistry!=='function'||typeof versionProfile.createProtocolClient!=='function'))throw new Error("The protocol profile must match version and provide loadRegistry/createProtocolClient.");

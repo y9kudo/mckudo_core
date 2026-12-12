@@ -1,6 +1,6 @@
 const leases=new WeakMap();let serial=0;
 const same=(a,b)=>a&&b&&['x','y','z'].every(k=>a[k]===b[k]);
-const identity=(c,start,args)=>({start:{...start},goal:{x:Math.floor(args.x),y:Math.floor(args.y),z:Math.floor(args.z)},range:args.range??1,bridge:args.bridge!==false,excavate:args.excavate===true,maxDrop:args.maxDrop??null,health:c.state.health,fallReserve:c.options?.fallHealthReserve,maxDamage:c.options?.maxFallDamage,dimension:c.state.dimension,inventory:c.inventory.revision,protection:c.protection?.revision,policy:c.navigationPolicy,corrections:c.metrics.corrections});
+const identity=(c,start,args)=>({start:{...start},goal:{x:Math.floor(args.x),y:Math.floor(args.y),z:Math.floor(args.z)},range:args.range??1,bridge:args.bridge!==false,excavate:args.excavate===true,maxDrop:args.maxDrop??null,health:c.state.health,fallReserve:c.options?.fallHealthReserve,maxDamage:c.options?.maxFallDamage,dimension:c.state.dimension,inventory:c.inventory.revision,protection:c.protection?.revision,policy:c.navigationPolicy,style:c.options?.movementStyle,corrections:c.metrics.corrections});
 
 /** Internal, one-use handoff from a core planner to its own client. No serialized routes are trusted. */
 export function leaseNavigationRoute(c,route,start,args,isCurrent) {
@@ -16,6 +16,6 @@ export function consumeNavigationRoute(c,start,args) {
   const cache=leases.get(c),lease=cache?.get(args.routeLease);if(!lease)return null;
   cache.delete(args.routeLease);
   const actual=identity(c,start,args);
-  if(performance.now()>=lease.until||!lease.isCurrent()||!same(lease.start,actual.start)||!same(lease.goal,actual.goal)||['range','bridge','excavate','maxDrop','health','fallReserve','maxDamage','dimension','inventory','protection','policy','corrections'].some(k=>lease[k]!==actual[k]))return null;
+  if(performance.now()>=lease.until||!lease.isCurrent()||!same(lease.start,actual.start)||!same(lease.goal,actual.goal)||['range','bridge','excavate','maxDrop','health','fallReserve','maxDamage','dimension','inventory','protection','policy','style','corrections'].some(k=>lease[k]!==actual[k]))return null;
   return lease.route;
 }

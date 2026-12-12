@@ -85,7 +85,7 @@ export class Vision3D {
     }
     for(const region of snapshot.protectedRegions||[]){const box=new THREE.Box3(point(region.min).sub(origin),point(region.max).sub(origin).addScalar(1)),helper=new THREE.Box3Helper(box,0xd99da7);helper.userData.ownedMaterial=true;this.overlays.add(helper);}
     for(const entity of snapshot.entities){const mesh=new THREE.Mesh(new THREE.BoxGeometry(.5,entity.kind==='player'?1.8:.7,.5),new THREE.MeshLambertMaterial({color:entity.kind==='player'?0xe4be85:0xd3939b,transparent:true,opacity:.8}));mesh.position.copy(point(entity.position).sub(origin)).add(new THREE.Vector3(0,entity.kind==='player' ? .9 : .35,0));mesh.userData.ownedMaterial=true;this.entityGroup.add(mesh);}
-    this.onStatus({blocks:snapshot.blocks.length,entities:snapshot.entities.length,waypoints:steps.length,textures:snapshot.textures.textures,truncated:snapshot.truncated});
+    this.onStatus({steering:snapshot.route?.status==='running'?snapshot.route.steering?.mode:null,blocks:snapshot.blocks.length,entities:snapshot.entities.length,waypoints:steps.length,textures:snapshot.textures.textures,truncated:snapshot.truncated});
   }
   inspect(event){
     const rect=this.canvas.getBoundingClientRect();this.pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);this.raycaster.setFromCamera(this.pointer,this.camera);const hit=this.raycaster.intersectObjects(this.world.children,false)[0];if(!hit||hit.instanceId===undefined)return;
