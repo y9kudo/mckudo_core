@@ -109,8 +109,13 @@ export function createEndExpedition({client,worldId,scenario=endExpeditionScenar
   controller.reactor.failureScope='action';controller.reactor.managesRetries=true;
   const failureKey=(dimension,action)=>JSON.stringify([dimension,action]);
   const react=controller.reactor.react;
+  const managedStages=new Set(scenario.steps.filter(s=>s.type==='resources').map(s=>s.id));
   controller.reactor.react=o=>{
-    const decision=react(o);journal.observe({scenario:controller.snapshot(),self:{...o.self,dimension:o.dimension},inventory:o.inventory,endgame:o.endgame});if(!decision.action)return decision;
+    const decision=react(o), stage=controller.snapshot();
+    journal.observe({scenario:stage,self:{...o.self,dimension:o.dimension},inventory:o.inventory,endgame:o.endgame});
+    // The resource planner already filters individual actions before ranking them.
+    // A second timer here used to discard its new decision after a wall changed.
+    if (!decision.action || managedStages.has(stage.current)) return decision;
     const failed=failures.get(failureKey(o.dimension,decision.action));
     return failed&&failed.until>clock()?{action:null,reason:"Pause after a mistake: "+failed.reason}:decision;
   };

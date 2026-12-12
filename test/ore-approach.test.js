@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import minecraftData from 'minecraft-data';
+import {catalogFromMinecraftData,createSurvivalReactor,createActionEvidenceMemory} from '../overmindmc.js';
+
+const registry=minecraftData('1.21.1'),catalog=catalogFromMinecraftData(registry);
+function mine({wall='stone',hazard=false,exploration=true,protectedWall=false,unsupported=false}={}) {
+  const blocks=new Map([['0,65,2',wall],['0,64,3','iron_ore']]);
+  if (hazard) blocks.set('1,65,2','lava');
+  const client={registry,world:{blockAt(p){
+    const value=blocks.get([p.x,p.y,p.z].join(',')) ?? (p.y<64 && !(unsupported && p.z===2)?'stone':'air');
+    return {...registry.blocksByName[value],position:p};
+  }},protection:{check:({position:p})=>({allowed:!(protectedWall && p.x===0 && p.y===65 && p.z===2)})}};
+  const reactor=createSurvivalReactor({client,catalog,exploration,actionEvidence:createActionEvidenceMemory({worldId:'ore',clock:()=>0}),clock:()=>0,targets:{'minecraft:raw_iron':1}});
+  const observe=()=>reactor.react({dimension:'minecraft:overworld',inventory:{'minecraft:stone_pickaxe':1},
+    self:{health:20,food:20,position:{x:.5,y:64,z:.5}},world:{sampledBlocks:[{name:'minecraft:iron_ore',position:{x:0,y:64,z:3}}]}}).action;
+  return {observe,blocks,reactor};
+}
+test('a short obstructed ore approach opens the wall and checks the ore again',()=>{
+  const {observe,blocks}=mine();
+  const first=observe();
+  assert.equal(first.skill,'dig');
+  assert.equal(first.args.block,'minecraft:stone');
+  assert.equal(first.args.z,2);
+  blocks.delete('0,65,2');
+  assert.equal(observe().args.block,'minecraft:iron_ore');
+});
+test('a changed approach revives an ore target even with shared failure memory enabled',()=>{
+  const {observe,blocks,reactor}=mine({wall:'air',exploration:false});
+  const first=observe();
+  assert.equal(first.args.block,'minecraft:iron_ore');
+  reactor.recordResult({outcome:'failure',failure:{code:'NO_PATH'}},first);
+  assert.equal(observe(),null);
+  blocks.set('1,64,3','stone');
+  assert.deepEqual(observe(),first);
+});
+test('the approach leaves hazardous, protected, unsupported and non-terrain cells alone',()=>{
+  for (const settings of [{hazard:true},{protectedWall:true},{unsupported:true},{wall:'crafting_table'},{exploration:false}]) {
+    const action=mine(settings).observe();
+    assert.notEqual(action?.args?.z,2);
+  }
+});

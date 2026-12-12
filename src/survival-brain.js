@@ -193,6 +193,26 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     }
     return best?.item;
   };
+  // A reported ore position can be close, yet hidden behind a thin wall.
+  // Open just the observed obstruction, then re-evaluate from a fresh scan.
+  function exposeNearbyOre(sources) {
+    const feet = floor(o.self.position), eye = {...o.self.position, y:o.self.position.y + 1.62};
+    for (const {position:p,block} of sources.slice(0,8)) {
+      if (!block.endsWith('_ore') || p.y < feet.y || p.y > feet.y + 2 || !safeDig(p) || rid(getBlock(p).name) !== block) continue;
+      const owner = peer?.owner(`block/${o.dimension}/${p.x}/${p.y}/${p.z}`);
+      if (owner && owner !== peer.id) continue;
+      const target = {x:p.x+.5,y:p.y+.5,z:p.z+.5};
+      const ray = traceVisibility({origin:eye,target,maxDistance:5,getBlock:q=>key(q)===key(p)?{shapes:[]}:getBlock(q)});
+      if (ray.reason !== 'blocked') continue;
+      const q = ray.position, wall = getBlock(q);
+      if (q.y < feet.y || q.y > feet.y+1 || !/^(?:stone|deepslate|granite|andesite|diorite|tuff|netherrack)$/.test(wall?.name)) continue;
+      if (!safeDig(q) || !isFullBlock(getBlock({...q,y:feet.y-1})) || unreachable.has(key(q))) continue;
+      if (distance(eye,{x:q.x+.5,y:q.y+.5,z:q.z+.5}) > 4.3) continue;
+      const step = response('dig',{...q,block:rid(wall.name),dropRequired:false},`Expose a nearby ${block} face through observed terrain.`);
+      if (!blocked(step.action)) return step;
+    }
+    return null;
+  }
   let awaitingDecision = false;
   const updateMemory = () => {
     if (dimension !== o.dimension) { releaseClaim(); failures.clear(); state.lastFailure=null; memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length = 0; pendingStep = null; heading = null; elevation=null; dimension = o.dimension; }
@@ -362,6 +382,10 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
           if(rank<2)ready.add(s);return {s,index,rank};});
         sources=ranked.sort((a,b)=>a.rank-b.rank||a.index-b.index).map(r=>r.s);
       }
+      if (client?.world && exploration && digStaircase && !pendingStep && !ready.size && minTier >= 0) {
+        const opening = exposeNearbyOre(sources);
+        if (opening) return opening;
+      }
       // Prefer extending a local mine over chasing an exposed cave face many
       // levels below the surface, for which ordinary walking cannot find a path.
       if(exploration&&digStaircase&&client?.world&&minTier>=0&&sources.length&&sources.every(s=>s.position.y<o.self.position.y-4))return explore(item,sources[0]);
@@ -502,22 +526,25 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
           if (failures.size > 256) failures.delete(failures.keys().next().value);
           return;
         }
-        if(actionEvidence && o?.dimension)actionEvidence.record({agentId:evidenceAgent,dimension:o.dimension,action,failure:result.failure||{code:'ACTION_FAILED'}});
         // Structured transport failures use the evidence memory. Legacy adapters
         // keep their existing route cache until they can supply certificates.
-        if(!result.failure&&action.skill==='navigate'&&client?.world&&finitePoint(action.args)&&o?.self?.position&&/route|routes|path|path|route/i.test(result.detail||'')){
+        if(!result.failure&&action.skill==='navigate'&&client?.world&&finitePoint(action.args)&&o?.self?.position&&/route|path/i.test(result.detail||'')){
           const from=floor(client.state?.position||o.self.position),to=floor(action.args);
           unreachableRoutes.set(id,{from,to,revision:client.world.revision,stamp:routeStamp(from,to)});
           while(unreachableRoutes.size>256)unreachableRoutes.delete(unreachableRoutes.keys().next().value);
         }
         // A timer does not make an unreachable block reachable. Reconsider it after
         // movement or a block change; meanwhile excavate a new approach or explore.
-        const unreachableFailure=['NO_PATH','START_UNSUPPORTED','SEARCH_BUDGET','STEP_STALLED'].includes(result.failure?.code)||/reachable|achievable|route|path|\u0434\u043e\u0441\u0442\u0438\u0436\u0438\u043c\u043e\u0439|\u043c\u0430\u0440\u0448\u0440\u0443\u0442|\u043f\u0443\u0442\u0438/i.test(result.detail||'');
+        const unreachableFailure = ['NO_PATH','START_UNSUPPORTED','SEARCH_BUDGET','STEP_STALLED'].includes(result.failure?.code)||/reachable|achievable|route|path|\u0434\u043e\u0441\u0442\u0438\u0436\u0438\u043c\u043e\u0439|\u043c\u0430\u0440\u0448\u0440\u0443\u0442|\u043f\u0443\u0442\u0438/i.test(result.detail||'');
         if (action.skill === 'dig' && unreachableFailure && finitePoint(action.args) && o?.self?.position) {
           const origin = floor(o.self.position), position = floor(action.args);
           unreachable.set(key(action.args), {position, origin, actionId:id, from:{...o.self.position}, block:getBlock(position)?.name,
             stamp:client?.world ? routeStamp(origin,position) : null});
           while (unreachable.size > 256) unreachable.delete(unreachable.keys().next().value);
+        } else if (actionEvidence && o?.dimension) {
+          // Local approach failures already have a terrain stamp. A second timer
+          // would hide a newly opened approach from the resource planner.
+          actionEvidence.record({agentId:evidenceAgent,dimension:o.dimension,action,failure:result.failure||{code:'ACTION_FAILED'}});
         }
         const attempts = (failures.get(id)?.attempts || 0) + 1;
         failures.set(id, { attempts, until: clock() + Math.min(120000, 2000 * 2 ** Math.min(6, attempts - 1)) });

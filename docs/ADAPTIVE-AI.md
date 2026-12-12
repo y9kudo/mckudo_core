@@ -12,7 +12,7 @@ Plan repair compares the total cost of new actions and the retained suffix. It v
 
 A failed action can immediately yield to a peer of equal priority. The temporary penalty depends on the action, region, inventory, dimension and coarse health and food levels. It fades over 30 seconds. A verified success clears the streak. Hard priorities, emergency order and blocked actions remain authoritative. Unverified positive outcomes and transient obstacles do not train this preference.
 
-Resource selection compares visible candidates within reach across a class such as `#logs`. It considers current block safety, claims and failed approaches. A nearby terrain change can reopen a failed target. Dimension changes reset local failure state. If an explicit objective has no action, up to seven further objectives can be considered on the same tick. The snapshot lists deferred objectives and their reasons. Pending route searches, resource claims and staircase steps keep their turn.
+Resource selection compares visible candidates within reach across a class such as `#logs`. It considers current block safety, claims and failed approaches. A nearby terrain change can reopen a failed target. When mining is enabled and no nearby ore face is visible, the bot can clear one observed terrain block in the way. It checks support and hazards before digging, then scans again. Dimension changes reset local failure state. If an explicit objective has no action, up to seven further objectives can be considered on the same tick. The snapshot lists deferred objectives and their reasons. Pending route searches, resource claims and staircase steps keep their turn.
 
 ## Evidence and limits
 
