@@ -176,7 +176,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     return ray.visible ? (d <= 4.3 ? 0 : 1) : 2;
   };
   // Compare across species before committing a recipe to one member of a class.
-  const preferredMember = members => {
+  const preferredMember = (members, requireVisible=false) => {
     let best;
     for (const item of members) for (const source of knownSources(item)) {
       const p = source.position;
@@ -188,6 +188,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       const actual = getBlock(p);
       if (actual && (rid(actual.name) !== source.block || !safeDig(p))) continue;
       const rank = client?.world && !actual ? 3 : sourceRank(source);
+      if (requireVisible && rank > 1) continue;
       const cost = sourceDistance(p) + learnedCost({skill:'dig',args:{...p,block:source.block}});
       if (!best || rank < best.rank || (rank === best.rank && cost < best.cost)) best = {item, rank, cost};
     }
@@ -387,6 +388,19 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       if (client?.world && exploration && digStaircase && !pendingStep && !ready.size && minTier >= 0) {
         const opening = exposeNearbyOre(sources);
         if (opening) return opening;
+      }
+      // Pack the wood for a portable table and sticks while trees are still
+      // visible. Do not start a surface search from an existing underground mine.
+      if (item === rid('diamond') && next.includes(rid('diamond_pickaxe')) && !ready.size &&
+          exploration && digStaircase && client?.world && !pendingStep) {
+        const logs = taxonomy.members('logs').filter(id=>catalog.item(id));
+        const boards = taxonomy.members('planks').reduce((n,id)=>n+count(o,id),0);
+        const reserve = boards + 4 * logs.reduce((n,id)=>n+count(o,id),0);
+        const needed = (count(o,'crafting_table') ? 0 : 4) + (count(o,'stick') >= 2 ? 0 : 2);
+        if (reserve < needed) {
+          const wood = preferredMember(logs,true);
+          if (wood) return ensure(wood,count(o,wood)+1,next);
+        }
       }
       // A distant vein is an excavation target, not a directly reachable face.
       // Finish the supported step even when new scans add ore mid-descent.

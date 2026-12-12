@@ -66,6 +66,16 @@ test('a known buried vein stops the descent at its observed elevation',()=>{
   assert.equal(a.skill,'navigate');
   assert.deepEqual([a.args.x,a.args.y,a.args.z],[1,-5,0]);
 });
+test('a planned deep trip packs visible wood for a portable table and sticks, then leaves',()=>{
+  const oak={x:1,y:64,z:1};
+  const client={registry,world:{blockAt:p=>({...registry.blocksByName[p.x===1&&p.y===64&&p.z===1?'oak_log':p.y<64?'stone':'air'],position:p})}};
+  const reactor=createSurvivalReactor({client,catalog,targets:{'minecraft:diamond_pickaxe':1}});
+  const observe=stock=>reactor.react({dimension:'minecraft:overworld',inventory:{'minecraft:iron_pickaxe':1,...stock},
+    self:{health:20,food:20,position:{x:.5,y:64,z:.5}},world:{sampledBlocks:[{name:'minecraft:oak_log',position:oak}]}}).action;
+  assert.equal(observe({'minecraft:birch_planks':3}).args.block,'minecraft:oak_log');
+  assert.equal(observe({'minecraft:oak_log':2}).args.block,'minecraft:stone');
+  assert.equal(observe({'minecraft:crafting_table':1,'minecraft:stick':2}).args.block,'minecraft:stone');
+});
 test('the approach leaves hazardous, protected, unsupported and non-terrain cells alone',()=>{
   for (const settings of [{hazard:true},{protectedWall:true},{unsupported:true},{wall:'crafting_table'},{exploration:false}]) {
     const action=mine(settings).observe();
