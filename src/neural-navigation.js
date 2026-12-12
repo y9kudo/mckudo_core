@@ -1,3 +1,4 @@
+import {isTransientFailure} from './transient-failure.js';
 import {jsonCopy} from './config.js';
 import {createContextualNavigation} from './contextual-navigation.js';
 
@@ -51,7 +52,7 @@ export function createNeuralNavigator({worldId,learningRate=.025,memory,clock=Da
     record(event){
       if(!['success','failure','cancelled'].includes(event.outcome))throw new Error("Unknown transition result.");
       if(event.outcome==='cancelled')return false;
-      if(['STALE_WORLD','SERVER_CORRECTION','OCCUPIED','SUPPORT_CHANGED','UNLOADED','DYNAMIC_OBSTACLE'].includes(event.failureCode))return false;
+      if(isTransientFailure(event.failureCode))return false;
       if(event.id&&seen.has(event.id))return false;
       const x=features(event),y=Number(event.outcome==='failure'||event.healthAfter!=null&&event.healthAfter<(event.health??20));
       if(event.context){if(event.context.loaded===false)return false;contextual.record(x,event);}

@@ -1,6 +1,7 @@
+import {isTransientFailure} from './transient-failure.js';
 import { createHash } from 'node:crypto';
 import { jsonCopy, id, object } from './config.js';
-import { matches } from './conditions.js';
+import { confirmedCondition } from './conditions.js';
 import { createSymbolicPlanner, validateOperators, validatePlan, conditionFacts, projectFacts, applyOperator, buildPlannerContext } from './planner.js';
 import { repairPlan } from './plan-repair.js';
 
@@ -53,7 +54,7 @@ export class GoalBrain {
       const s = this.#states[g.id];
       // Goals describe a maintained world condition, unlike one-shot workflows.
       if (!['interrupted', 'failed'].includes(s.status)) {
-        if (matches(g.desired, observation)) { s.status = 'achieved'; s.reason = "Goal confirmed by observation."; }
+        if (confirmedCondition(g.desired, observation)) { s.status = 'achieved'; s.reason = "Goal confirmed by observation."; }
         else if (s.status === 'achieved') { s.status = 'pending'; }
       }
       const blocked = ['interrupted', 'failed'].includes(s.status) ? "Need a clear one retryGoal()." : s.actions >= g.maxActions && s.status !== 'achieved' ? "Target limit exhausted." : s.retryAt > now ? "Pause before new planning." : null;
@@ -124,11 +125,12 @@ export class GoalBrain {
     if (outcome === 'failure') {
       s.status = s.actions >= this.#goals.find(g => g.id === plan.goalId).maxActions ? 'failed' : 'blocked';
       s.reason = detail; s.retryAt = this.#clock() + this.#options.retryDelayMs;
-      if(!['STALE_WORLD','SERVER_CORRECTION','OCCUPIED','SUPPORT_CHANGED','UNLOADED','DYNAMIC_OBSTACLE'].includes(failure?.code))this.#blocked.set(plan.operatorId,{until:this.#clock()+this.#options.retryDelayMs*4,signature:plan.operatorSignature});
+      if(!isTransientFailure(failure?.code))this.#blocked.set(plan.operatorId,{until:this.#clock()+this.#options.retryDelayMs*4,signature:plan.operatorSignature});
       if(!this.#options.repair)this.#cache = null;
       return outcome;
     }
-    const reached = matches(this.#goals.find(g => g.id === plan.goalId).desired, observation);
+    const desired = this.#goals.find(g => g.id === plan.goalId).desired;
+    const reached = confirmedCondition(desired, observation);
     s.status = reached ? 'achieved' : 'active'; s.reason = reached ? "Goal confirmed by observation." : "Impact confirmed. Next step — after new observation.";
     if (this.#cache) {
       this.#cache.steps.shift();

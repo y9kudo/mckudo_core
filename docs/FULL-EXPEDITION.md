@@ -1,6 +1,6 @@
 # Running an expedition
 
-OvermindMC supplies `fullExpeditionScenario()` and `createEndExpedition()` as reusable library APIs. OMConnect executes the actions; the application owns its connection, runtime, storage and shutdown. Created by **y9kudo**.
+OvermindMC supplies `fullExpeditionScenario({returnHome:true})` and `createEndExpedition()` as reusable library APIs. OMConnect executes the actions; the application owns its connection, runtime, storage and shutdown. Created by **y9kudo**.
 
 ## Start an application
 
@@ -18,6 +18,20 @@ npm.cmd run expedition:full
 ```
 
 `examples/expedition.js` is an application example, not a second implementation of the agent's intelligence. It requires an empty inventory/equipment and rejects Creative mode. Decisions and crafting dependencies live in the libraries. Press Ctrl+C to stop it. This minimal example does not restore scenario memory or respawn after death; applications can implement recovery using the controller's `exportMemory()` and `checkpoint` option.
+
+## What counts as a finish
+
+The example requests a round trip through the End. Library callers that omit `returnHome` retain the original dragon-only objective and checkpoint format. A checkpoint belongs to its exact scenario definition.
+
+1. Connect as a fresh player in Survival in the Overworld. The example records the initial inventory and equipment.
+2. Complete each stage through observations. Seeing an active portal or sending an action does not complete dimension travel.
+3. Observe a server-confirmed dragon death and damage attributed to this player. Damage proves participation. For a solo claim, keep other players out of the test world.
+4. Approach a live `end_portal` block in the End. The client checks headroom, initiates the jump and observes the ascent.
+5. The client acknowledges the server's win event and waits for a live, ready player in the Overworld. The final proof must follow the dragon death. A regular respawn, an unrelated dimension change or missing evidence leaves the objective incomplete.
+
+An interrupted or incomplete run exits with a nonzero code. The report includes the last 25 actions, initial state, latest inventory, completed stages, scenario reason and End evidence. Keep the world and server log if a run stalls. Use a new world and report path for each independent trial. The local report alone cannot prove that the server operator never intervened.
+
+Run `node --test test/expedition-return.test.js` for the event sequence, missing proof and cancellation tests. They simulate protocol events and do not establish that the agent can finish a live campaign.
 
 ## View progress
 

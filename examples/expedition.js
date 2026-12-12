@@ -3,7 +3,7 @@ import {dirname} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createOMConnect} from '../omconnect/index.js';
 import {OVERMIND,createEndExpedition,fullExpeditionScenario} from '../overmindmc.js';
-const scenario=fullExpeditionScenario();
+const scenario=fullExpeditionScenario({returnHome:true});
 if(process.argv.includes('--check'))console.log(JSON.stringify({name:scenario.name,stages:scenario.steps.map(s=>s.id)},null,2));
 else{
   const player=process.env.MC_NAME||'ArthasAgent',worldId=process.env.MC_WORLD_ID||'my-survival-world';
@@ -13,20 +13,37 @@ else{
   const report={version:OVERMIND.version,player,worldId,status:'running',startedAt:new Date().toISOString(),goalStages:scenario.steps.map(({id,type})=>({id,type}))};
   for(const s of ['SIGINT','SIGTERM'])process.once(s,()=>{stop.abort();client.pending?.abort.abort();});
   await mkdir(dirname(file),{recursive:true});
-  const save=async()=>{Object.assign(report,{heartbeatAt:new Date().toISOString(),final:client.snapshot(),expedition:expedition?.snapshot(),activeAction,totalActions,actions:actions.slice(-25)});await writeFile(file+'.tmp',JSON.stringify(report));await rename(file+'.tmp',file);};
+  const save=async()=>{
+    Object.assign(report,{heartbeatAt:new Date().toISOString(),final:client.snapshot(),endgame:client.endgame,
+      expedition:expedition?.snapshot(),activeAction,totalActions,actions:actions.slice(-25)});
+    await writeFile(file+'.tmp',JSON.stringify(report));
+    await rename(file+'.tmp',file);
+  };
   try{
     await client.connect();await client.waitFor(()=>client.recipeBook.received,{event:'recipes',timeoutMs:10000});
-    if(client.state.gameMode!=='survival'||client.state.dimension!=='minecraft:overworld'||Object.keys(client.inventory.snapshot()).length||Object.values(client.inventory.equipment()).some(Boolean))throw new Error('Use a new Survival player with empty inventory and equipment in the Overworld.');
+    if(!['survival',0].includes(client.state.gameMode)||client.state.dimension!=='minecraft:overworld'||Object.keys(client.inventory.snapshot()).length||Object.values(client.inventory.equipment()).some(Boolean))throw new Error('Use a new Survival player with empty inventory and equipment in the Overworld.');
+    report.initial=client.snapshot();
+    report.originFromZero=true;
+    report.full=true;
     expedition=createEndExpedition({client,worldId,scenario});
     expedition.brain.on('action:start',e=>{activeAction=e.action;});
     expedition.brain.on('action:finish',e=>{totalActions++;actions.push(e);if(actions.length>25)actions.shift();activeAction=null;console.log(e.skill,e.outcome,e.detail);});
     while(!stop.signal.aborted&&client.state.status==='ready'&&!client.connectionAbort.signal.aborted){
       await expedition.brain.tick();
       if(Date.now()-lastSave>2000){await save();lastSave=Date.now();}
-      if(expedition.controller.snapshot().status==='completed'){report.goalAchieved=client.endgame.dragonDeath?.confirmed===true&&client.endgame.dragonDeath?.ownDamageConfirmed===true;break;}
+      if(expedition.controller.snapshot().status==='completed'){report.goalAchieved=expedition.snapshot().progress.goalConfirmed;break;}
       await delay(100,undefined,{signal:stop.signal});
     }
-    report.status=report.goalAchieved?'passed':'incomplete';
+    report.status=report.goalAchieved?'passed':stop.signal.aborted?'stopped':'incomplete';
+    if (!report.goalAchieved) report.reason=client.state.health===0?'Player died.':client.connectionAbort.signal.reason?.message ?? expedition.controller.snapshot().reason;
   }catch(error){report.status=stop.signal.aborted?'stopped':'failed';report.reason=error.message;}
-  finally{await expedition?.brain.stop();report.finishedAt=new Date().toISOString();await save();await client.close();console.log(report.status);}
+  finally{
+    try {
+      await expedition?.brain.stop();
+      report.finishedAt=new Date().toISOString();
+      await save();
+    } finally { await client.close(); }
+    console.log(report.status);
+    if (report.status !== 'passed') process.exitCode = 1;
+  }
 }

@@ -67,9 +67,10 @@ export async function throwEye(c,args,signal,runtime) {
 export async function enterPortal(c,args,signal,runtime) {
   const expected=args.dimension;
   if(!point(args)||!['minecraft:overworld','minecraft:the_nether','minecraft:the_end'].includes(expected)||expected===c.state.dimension)throw new Error("enterPortal: The position of the active portal and other measurement.");
-  const portal=expected==='minecraft:the_end'?'end_portal':'nether_portal';
+  const exiting = c.state.dimension === 'minecraft:the_end' && expected === 'minecraft:overworld';
+  const portal=exiting || expected==='minecraft:the_end'?'end_portal':'nether_portal';
   if(c.world.blockAt(args)?.name!==portal)throw new Error("An active portal is not observed.");
-  if(portal==='nether_portal'&&!['minecraft:overworld','minecraft:the_nether'].includes(c.state.dimension)||portal==='end_portal'&&c.state.dimension!=='minecraft:overworld')throw new Error("Unsupported pair of measurements.");
+  if(portal==='nether_portal'&&!['minecraft:overworld','minecraft:the_nether'].includes(c.state.dimension)||portal==='end_portal'&&!exiting&&c.state.dimension!=='minecraft:overworld')throw new Error("Unsupported pair of measurements.");
   await runtime.run(c,{skill:'navigate',args:{x:args.x,y:args.y,z:args.z,range:1,bridge:false,sprint:false,sprintJump:false}},signal);
   const start={...c.state.position},target=center(args),from=c.state.dimension;
   if(Math.hypot(start.x-target.x,start.z-target.z)>2.5||start.y<args.y-.1||start.y>args.y+1.1)throw new Error("Need a close support next to the portal.");
@@ -78,27 +79,44 @@ export async function enterPortal(c,args,signal,runtime) {
     const d=Math.hypot(target.x-start.x,target.z-start.z),steps=Math.max(1,Math.ceil(d/.15));
     for(let i=0;i<=steps;i++){
       const p={x:Math.floor(start.x+(target.x-start.x)*i/steps),y:Math.floor(start.y+.01),z:Math.floor(start.z+(target.z-start.z)*i/steps)};
-      for(const dy of [0,1]){const b=c.world.blockAt({...p,y:p.y+dy});if(!isAir(b)&&b?.name!==portal)return false;}
+      for(const dy of exiting ? [0,1,2,3] : [0,1]){const b=c.world.blockAt({...p,y:p.y+dy});if(!isAir(b)&&b?.name!==portal)return false;}
       const below=c.world.blockAt({...p,y:p.y-1});
       if(!isFullBlock(below)&&below?.name!==portal&&c.world.blockAt(p)?.name!==portal)return false;
     }
     return true;
   };
   if(!clear())throw new Error("The last approach to the portal is not safe passage.");
+  let credits = false, jumped = false, airborne = false;
+  const onCredits = () => {
+    if (credits || !jumped || c.state.dimension !== from || !(c.state.health > 0) || signal.aborted) return;
+    credits = true;
+    c.stopMovement();
+    c.write('client_command', {actionId:0});
+  };
+  if (exiting) c.on('endCredits', onCredits);
   c.dimensionRequested=expected;
   try{
     const deadline=Date.now()+20000;
     while(Date.now()<deadline){
       signal.throwIfAborted();
-      if(c.state.dimension===expected&&c.state.status==='ready')return {ok:true,serverConfirmed:true,from,dimension:expected};
+      if (c.state.dimension===expected && c.state.status==='ready') {
+        if (exiting) {
+          if (!credits || !airborne || !(c.state.health > 0)) throw new Error('Unverified End return: missing jump, credits or live player.');
+          c.endgame.exitPortal = {confirmed:true, from, dimension:expected, position:{x:args.x,y:args.y,z:args.z}, at:Date.now(), evidence:'jump-credits-overworld'};
+        }
+        return {ok:true,serverConfirmed:true,from,dimension:expected};
+      }
       if(c.state.dimension!==from&&c.state.dimension!==expected)throw new Error("The server sent the agent to another dimension.");
-      if(c.state.status==='ready'&&c.state.dimension===from){
+      if(!credits && c.state.status==='ready'&&c.state.dimension===from){
+        if (jumped && !c.state.onGround && c.state.position.y > start.y + .1) airborne = true;
         if(!clear())throw new Error("Passage or portal changed.");
         const dx=target.x-c.state.position.x,dz=target.z-c.state.position.z,d=Math.hypot(dx,dz);
-        c.lookAt({...target,y:start.y+1.62});c.control={x:d>.12?dx/d*.5:0,z:d>.12?dz/d*.5:0,sprint:false,jump:false};
+        const jump = exiting && !airborne && c.state.onGround;
+        if (jump) jumped = true;
+        c.lookAt({...target,y:start.y+1.62});c.control={x:d>.12?dx/d*.5:0,z:d>.12?dz/d*.5:0,sprint:false,jump};
       }else c.stopMovement();
       await delay(50,undefined,{signal});
     }
     throw new Error("The server did not confirm the transition and loading of the target measurement for 20 seconds.");
-  }finally{c.dimensionRequested=null;c.stopMovement();}
+  }finally{if(exiting)c.off('endCredits',onCredits);c.dimensionRequested=null;c.stopMovement();}
 }

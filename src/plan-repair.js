@@ -17,7 +17,7 @@ export async function repairPlan(context, previousSteps, { maxNodes = 128, maxDe
   if(!knownCondition(context.goal.desired,context.observation))throw new Error('Repair goal refers to an unknown fact.');
   const byId = new Map(context.operators.map(op => [op.id, op])), suffixes = [];
   for (let offset = 0; offset < Math.min(previousSteps.length, maxSuffixes); offset++) {
-    const steps = previousSteps.slice(offset); if (steps.every(id => byId.has(id))) suffixes.push({ steps, offset });
+    const steps = previousSteps.slice(offset); if (steps.every(id => byId.has(id))) suffixes.push({ steps, offset, cost:steps.reduce((n,id)=>n+byId.get(id).cost,0) });
   }
   if(matches(context.goal.desired,context.observation))return {status:'repaired',steps:[],retainedSteps:0,replacedSteps:previousSteps.length,connectorSteps:0,visited:0,generated:0,reason:'Goal already confirmed by the current observation.'};
   if(!suffixes.length)return {status:'blocked',steps:[],retainedSteps:0,replacedSteps:0,connectorSteps:0,visited:0,generated:0,reason:'No available cached suffix to retain.'};
@@ -26,25 +26,29 @@ export async function repairPlan(context, previousSteps, { maxNodes = 128, maxDe
   const seed={};for(const pointer of pointers){const f=factAt(context.observation,pointer);if(!f.found)continue;const parts=pointer.slice(1).split('/').map(v=>v.replace(/~1/g,'/').replace(/~0/g,'~'));if(parts.some(k=>['__proto__','prototype','constructor'].includes(k)))continue;let parent=seed;for(const k of parts.slice(0,-1)){if(!parent[k]||typeof parent[k]!=='object')parent[k]={};parent=parent[k];}parent[parts.at(-1)]=structuredClone(f.value);}
   const queue = new Frontier(), seen = new Map(), root = { state: seed, steps: [], cost: 0 };
   queue.push(root); seen.set(signature(root.state)+':0', 0); let visited = 0, generated = 1;
+  const minTail = Math.min(...suffixes.map(s=>s.cost));
+  let best = null;
   while (queue.items.length && visited < maxNodes) {
+    if (best && queue.items[0].cost + minTail >= best.cost) break;
     if (visited % 16 === 0) { await yieldTurn(); signal?.throwIfAborted(); }
     const node = queue.pop(),nodeKey=signature(node.state); if (node.cost !== seen.get(nodeKey+':'+node.steps.length)) continue; visited++;
-    let retained=null;
     for (const suffix of suffixes) {
+      const cost = node.cost + suffix.cost;
+      if (best && cost >= best.cost) continue;
       try {
         const plan = validatePlan({ steps: suffix.steps, reason: 'Retained a valid plan suffix.' }, { ...context, observation: node.state });
         const steps = [...node.steps, ...plan.steps]; if (steps.length > 64) continue;
         validatePlan({ steps }, context); signal?.throwIfAborted();
-        const cost=suffix.steps.reduce((n,id)=>n+byId.get(id).cost,0);
-        if(!retained||cost<retained.cost)retained={cost,steps,suffix};
+        best = {cost,steps,suffix,connectorSteps:node.steps.length};
       } catch (error) { signal?.throwIfAborted(); }
     }
-    if(retained)return {status:'repaired',steps:retained.steps,retainedSteps:retained.suffix.steps.length,replacedSteps:retained.suffix.offset,connectorSteps:node.steps.length,visited,generated,reason:`Repaired with ${node.steps.length} connector actions; retained ${retained.suffix.steps.length} steps.`};
+    if (best && node.cost + 1 + minTail >= best.cost) continue;
     if (node.steps.length >= maxDepth || generated >= maxNodes) continue;
     for (let index = 0; index < context.operators.length; index++) {
       if (index && index % 64 === 0) { await yieldTurn(); signal?.throwIfAborted(); }
       if (generated >= maxNodes) break;
       const op = context.operators[index]; if (!context.skills.includes(op.action.skill)) continue;
+      if (best && node.cost + op.cost + minTail >= best.cost) continue;
       const next = applyOperator(node.state, op); if (!next) continue;
       const nextKey=signature(next);if(nextKey===nodeKey)continue;
       const key = nextKey+':'+(node.steps.length+1), cost = node.cost + op.cost;
@@ -52,5 +56,9 @@ export async function repairPlan(context, previousSteps, { maxNodes = 128, maxDe
       seen.set(key, cost); generated++; queue.push({ state: next, steps: [...node.steps, op.id], cost });
     }
   }
+  signal?.throwIfAborted();
+  if (best) return {status:'repaired',steps:best.steps,retainedSteps:best.suffix.steps.length,
+    replacedSteps:best.suffix.offset,connectorSteps:best.connectorSteps,visited,generated,
+    reason:`Validated a repair costing ${best.cost} with ${best.connectorSteps} new actions and ${best.suffix.steps.length} retained steps.`};
   return { status: 'blocked', steps: [], retainedSteps: 0, connectorSteps: 0, replacedSteps: 0, visited, generated, reason: 'No repair within the connector budget; full replanning is required.' };
 }

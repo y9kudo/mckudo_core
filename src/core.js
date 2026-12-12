@@ -225,7 +225,12 @@ export class OvermindCore extends EventEmitter {
         if (plan.until && !matches(plan.until, after)) outcome = 'progress';
       }
       if(plan.expected){verification={status:knownCondition(plan.expected,this.#state.observation)&&matches(plan.expected,this.#state.observation)?'confirmed':'unconfirmed',reason:'Reaction result checked against observed expected facts.'};}
-      else if(this.#adapter.verifyAction){verification=jsonCopy(await this.#adapter.verifyAction(plan.action,{before:beforeAction,after:this.#state.observation,signal:ac.signal}));ac.signal.throwIfAborted();if(!['confirmed','unconfirmed','unknown'].includes(verification?.status)||typeof verification.reason!=='string'||verification.reason.length>500)throw new Error('Adapter verification result is invalid.');}
+      if (this.#adapter.verifyAction && verification?.status !== 'unconfirmed') {
+        const observed = jsonCopy(await this.#adapter.verifyAction(plan.action,{before:beforeAction,after:this.#state.observation,signal:ac.signal}));
+        ac.signal.throwIfAborted();
+        if (!['confirmed','unconfirmed','unknown'].includes(observed?.status) || typeof observed.reason !== 'string' || observed.reason.length > 500) throw new Error('Adapter verification result is invalid.');
+        if (!verification || observed.status === 'unconfirmed') verification = observed;
+      }
       if(verification?.status==='unconfirmed')throw new OMActionError('EFFECT_UNCONFIRMED',verification.reason);
       this.#record(plan, context, outcome,'',undefined,verification);
       this.#learn(plan, beforeAction, this.#state.observation, this.#state.lastResult.outcome, startedAt);
@@ -236,7 +241,7 @@ export class OvermindCore extends EventEmitter {
       const cancelled = ac.signal.aborted && !timedOut;
       const message = timedOut ? "Task timed out." : String(error?.message || error).slice(0, 300);
       if (plan && began) this.#record(plan, context, cancelled ? 'cancelled' : 'failure', message, !cancelled && !timedOut && error?.code ? normalizeActionFailure(error) : undefined,verification);
-      if (plan && began && dispatched) this.#learn(plan, beforeAction, null, cancelled ? 'cancelled' : 'failure', startedAt);
+      if (plan && began && dispatched) this.#learn(plan, beforeAction, verification?.status === 'unconfirmed' ? this.#state.observation : null, cancelled ? 'cancelled' : 'failure', startedAt);
       this.#state.status = cancelled ? this.#paused ? 'paused' : 'idle' : 'fault'; this.#state.reason = message;
       this.#cognitive?.phase('replan',{reason:message});
     } finally {

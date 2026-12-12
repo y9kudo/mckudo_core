@@ -4,6 +4,14 @@ import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { executeCollect } from '../src/collection.js';
 
+test('exhausted pickup positions yield early instead of idling for the full timeout', async()=>{
+  const {c,args}=fixture();
+  c.world.blockAt=()=>null;
+  c.state.onGround=true;
+  await assert.rejects(executeCollect(c,{...args,timeoutMs:6000},AbortSignal.timeout(3500),{navigate:assert.fail}),/approaches exhausted/);
+  assert.equal(c.listenerCount('inventory'),0);
+});
+
 function fixture() {
   const c = new EventEmitter(); let count = 0;
   c.state = { status: 'ready', health: 20, position: { x: .5, y: 1, z: .5 } };

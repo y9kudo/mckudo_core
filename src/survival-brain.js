@@ -1,3 +1,4 @@
+import {isTransientFailure} from './transient-failure.js';
 import { catalogFromMinecraftData, resourceId } from './catalog.js';
 import { createBlockTaxonomy, resourceSources } from './taxonomy.js';
 import { planExploration } from './exploration.js';
@@ -132,7 +133,21 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     return evidenceChecks.get(id)?.blocked || unreachableRoutes.has(id) || (failures.get(id)?.until || 0) > clock();
   };
   const learnedCosts=new Map();
-  const learnedCost = action => {if(!client?.planningPolicy)return 0;const id=actionKey(action);if(!learnedCosts.has(id))learnedCosts.set(id,client.planningPolicy.assess(o,action).cost);return learnedCosts.get(id);};
+  const learnedCost = action => {
+    if (!client?.planningPolicy) return 0;
+    const id = actionKey(action);
+    if (!learnedCosts.has(id)) {
+      let cost = 0;
+      try {
+        const estimate = client.planningPolicy.assess(o, action);
+        if (estimate?.trained !== false && (estimate?.uncertainty ?? 0) < .75 && Number.isFinite(estimate.cost)) {
+          cost = Math.min(64, Math.max(0, estimate.cost));
+        }
+      } catch { /* Optional estimates must not disable the deterministic policy. */ }
+      learnedCosts.set(id, cost);
+    }
+    return learnedCosts.get(id);
+  };
   const response = (skill, args, reason) => ({ priority, action: { skill, args:preservePickaxeTier!==false&&['dig','navigate'].includes(skill)?{...args,preservePickaxeTier}:args }, reason });
   // A station in a different vertical part of a cave is an observation, not
   // proof that a craft can use it. Finish the approach or prepare a local one.
@@ -152,13 +167,46 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     const here = floor(o.self.position); if (p.x === here.x && p.z === here.z && p.y < here.y) return false;
     return [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => { const n = getBlock({ x: p.x + x, y: p.y + y, z: p.z + z }); return n && !isHazard(n) && !(y && /^(?:sand|red_sand|gravel|.*_concrete_powder|(?:chipped_|damaged_)?anvil|pointed_dripstone)$/.test(n.name)); });
   };
+  const sourceRank = source => {
+    if (!client?.world) return 2;
+    const p = source.position, eye = {...o.self.position, y:o.self.position.y + 1.62};
+    const target = {x:p.x + .5, y:p.y + .5, z:p.z + .5}, d = distance(eye, target);
+    if (d > 8.5 || Math.abs(p.y - o.self.position.y) > 2 || unreachable.has(key(p)) || !safeDig(p)) return 2;
+    const ray = traceVisibility({origin:eye, target, maxDistance:8.5, getBlock:q=>key(q)===key(p)?{shapes:[]}:getBlock(q)});
+    return ray.visible ? (d <= 4.3 ? 0 : 1) : 2;
+  };
+  // Compare across species before committing a recipe to one member of a class.
+  const preferredMember = members => {
+    let best;
+    for (const item of members) for (const source of knownSources(item)) {
+      const p = source.position;
+      if (unreachable.has(key(p))) continue;
+      const owner = peer?.owner(`block/${o.dimension}/${p.x}/${p.y}/${p.z}`);
+      if (owner && owner !== peer.id) continue;
+      const action = response('dig',{...p,block:source.block},'Check source.').action;
+      if (blocked(action)) continue;
+      const actual = getBlock(p);
+      if (actual && (rid(actual.name) !== source.block || !safeDig(p))) continue;
+      const rank = client?.world && !actual ? 3 : sourceRank(source);
+      const cost = sourceDistance(p) + learnedCost({skill:'dig',args:{...p,block:source.block}});
+      if (!best || rank < best.rank || (rank === best.rank && cost < best.cost)) best = {item, rank, cost};
+    }
+    return best?.item;
+  };
+  let awaitingDecision = false;
   const updateMemory = () => {
-    if (dimension !== o.dimension) { memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length = 0; pendingStep = null; heading = null; elevation=null; dimension = o.dimension; }
+    if (dimension !== o.dimension) { releaseClaim(); failures.clear(); state.lastFailure=null; memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length = 0; pendingStep = null; heading = null; elevation=null; dimension = o.dimension; }
     for(const [id,failure]of unreachableRoutes)if(key(o.self.position)!==key(failure.from)||routeStamp(failure.from,failure.to)!==failure.stamp){unreachableRoutes.delete(id);failures.delete(id);}
     if (spatial) for (const b of spatial.entries({ dimension, near: floor(o.self.position) }).slice(0, maxMemory)) {
       if (!memory.has(key(b.position))) memory.set(key(b.position), { name: b.name, position: { ...b.position } });
     }
-    for (const [id, failure] of unreachable) if (distance(failure.from, o.self.position) >= 3 || getBlock(failure.position)?.name !== failure.block) unreachable.delete(id);
+    for (const [id, failure] of unreachable) {
+      if (distance(failure.from, o.self.position) >= 3 || getBlock(failure.position)?.name !== failure.block ||
+          (failure.stamp && routeStamp(failure.origin, failure.position) !== failure.stamp)) {
+        unreachable.delete(id);
+        failures.delete(failure.actionId);
+      }
+    }
     for (const [id, b] of memory) { const actual = getBlock(b.position); if (actual && rid(actual.name) !== b.name) memory.delete(id); }
     const observed = [...(o.world?.sampledBlocks || [])];
     // Stone is common and can be omitted from the adapter's expensive global resource scan.
@@ -199,7 +247,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       const buildingStone=/^minecraft:(?:cobblestone|cobbled_deepslate)$/.test(item);
       const caveOptions={position:p,getBlock,mode:'ores',visited,radius:buildingStone?8:32,maxNodes:1800,maxCandidates:buildingStone?8:24,maxDrop:1,context:'cave-before-shaft'};
       const cave=cavePlanner?cavePlanner.poll(caveOptions):planExploration(caveOptions);
-      if(cave.status==='pending')return {action:null,reason:cave.reason};
+      if(cave.status==='pending'){awaitingDecision=true;return {action:null,reason:cave.reason};}
       if(cave.status==='planned' && cave.target.y <= p.y - 3){
         const result=response('navigate',{...cave.target,range:0,bridge:false,excavate:false,maxDrop:1},'Explore a cave through steps that can also be climbed on the return trip.');
         if(!blocked(result.action))return result;
@@ -254,7 +302,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     }
     const searchOptions = { position: p, getBlock, mode: ore ? 'ores' : 'surface', visited, radius: 24, maxNodes: 800, maxCandidates: 8, maxDrop:1, candidateCost: target => learnedCost({skill:'navigate',args:{...target,range:0}}) + (preferred ? Math.max(0, 24 + distance(target, preferred.position) - distance(p, preferred.position)) / 3 : 0) };
     const search = explorationPlanner ? explorationPlanner.poll({ ...searchOptions, context: item + ':' + (preferred ? key(preferred.position) : '') }) : planExploration(searchOptions);
-    if (search.status === 'pending') return { action: null, reason: search.reason };
+    if (search.status === 'pending') {awaitingDecision=true;return { action: null, reason: search.reason };}
     if (search.status === 'planned') {
       const result = response('navigate', { ...search.target, range: 0, maxDrop:1 }, search.reason);
       if (!blocked(result.action)) return result;
@@ -308,10 +356,10 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       if (minTier >= 0 && !hasPickaxe(minTier)) { const dep = ensure(pickaxes[minTier], 1, next); if (dep) return dep; }
       // A visible local face wins over a nearer buried cell and remote cave descent.
       const ready=new Set();
-      if(client?.world){const eye={...o.self.position,y:o.self.position.y+1.62};
-        const ranked=sources.map((s,index)=>{const target={x:s.position.x+.5,y:s.position.y+.5,z:s.position.z+.5},d=distance(eye,target);
-          const visible=d<=8.5&&Math.abs(s.position.y-o.self.position.y)<=2&&!unreachable.has(key(s.position))&&safeDig(s.position)&&traceVisibility({origin:eye,target,maxDistance:8.5,getBlock:p=>key(p)===key(s.position)?{shapes:[]}:getBlock(p)}).visible;
-          if(visible)ready.add(s);return {s,index,rank:visible?(d<=4.3?0:1):2};});
+      if(client?.world){
+        const ranked=sources.map((s,index)=>{
+          const rank=sourceRank(s);
+          if(rank<2)ready.add(s);return {s,index,rank};});
         sources=ranked.sort((a,b)=>a.rank-b.rank||a.index-b.index).map(r=>r.s);
       }
       // Prefer extending a local mine over chasing an exposed cave face many
@@ -379,7 +427,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
             const owner=peer.owner(resource);
             if(owner&&owner!==peer.id)continue;
             if(claim!==resource||!peer.snapshot().claims.some(c=>c.from===peer.id&&c.resource===resource&&!c.release)){releaseClaim();claim=resource;peer.claim(resource,{bid:distance(source.position,o.self.position)/8+learnedCost(result.action),ttlMs:30000});}
-            if(!peer.owns(resource))return {action:null,reason:"Harmonization of resource with other agents."};
+            if(!peer.owns(resource)){awaitingDecision=true;return {action:null,reason:'Waiting for the resource claim.'};}
           }
           return result;
         }
@@ -421,18 +469,24 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       goal={...explicit};
       for(const [selector,n]of classes){
         const members=taxonomy.members(selector.slice(1)).filter(id=>catalog.item(id)),owned=members.reduce((sum,id)=>sum+count(o,id),0);if(owned>=n)continue;
-        const nearby=members.flatMap(item=>knownSources(item).filter(source=>!unreachable.has(key(source.position))&&!blocked(response('dig',{...source.position,block:source.block},"Check Class Source.").action)).map(source=>({item,distance:sourceDistance(source.position)+learnedCost({skill:'dig',args:{...source.position,block:source.block}})}))).sort((a,b)=>a.distance-b.distance);
-        const item=nearby[0]?.item||members.sort((a,b)=>count(o,b)-count(o,a))[0];goal[item]=Math.max(goal[item]||0,count(o,item)+n-owned);
+        const item=preferredMember(members)||members.sort((a,b)=>count(o,b)-count(o,a))[0];goal[item]=Math.max(goal[item]||0,count(o,item)+n-owned);
       }
       const remaining = Object.entries(goal).filter(([item, n]) => count(o, item) < n);
-      state = { ...state, targets: { ...goal }, completed: [...milestones], knownResources: memory.size, remaining: Object.fromEntries(remaining) };
+      state = { ...state, deferred: [], plan: [], targets: { ...goal }, completed: [...milestones], knownResources: memory.size, remaining: Object.fromEntries(remaining) };
       if (!remaining.length) { state = { ...state, status: 'completed', stage: null, reason: "The entire target set is confirmed by the current inventory." }; return { action: null, reason: state.reason }; }
       const limit = targets?0:target === 'wood' ? 1 : target === 'stone_tools' ? 4 : 5;
       const stage = basicStages.slice(0, limit).find(s => !milestones.has(s));
-      state.stage = stage || remaining[0][0];
-      let result = ensure(stage || remaining[0][0], stage ? 1 : remaining[0][1]);
-      if (!result) result = { action: null, reason: "We need a new surveillance for the next step." };
-      if (result.action && blocked(result.action)) result = { action: null, reason: "Pause before repetition of a particular failure." };
+      awaitingDecision = false;
+      const choices = stage ? [[stage, 1]] : remaining.slice(0, targets ? 8 : 1);
+      let result;
+      for (const [item, amount] of choices) {
+        state.stage = item;
+        trace = [];
+        result = ensure(item, amount) || { action: null, reason: 'Waiting for a fresh observation.' };
+        if (result.action && blocked(result.action)) result = { action: null, reason: 'This action is cooling down.' };
+        if (result.action || awaitingDecision || pendingStep || state.deferred.length + 1 === choices.length) break;
+        state.deferred.push({item, reason:result.reason});
+      }
       selected = result.action;
       state = { ...state, status: result.action ? 'progressing' : 'blocked', reason: result.reason, plan: trace };
       return result;
@@ -443,6 +497,11 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       if (action.skill === 'navigate') explorationPlanner?.invalidate();
       const id = actionKey(action);
       if (result.outcome === 'failure') {
+        if (isTransientFailure(result.failure?.code)) {
+          failures.set(id, { attempts:0, until:clock() + 300 });
+          if (failures.size > 256) failures.delete(failures.keys().next().value);
+          return;
+        }
         if(actionEvidence && o?.dimension)actionEvidence.record({agentId:evidenceAgent,dimension:o.dimension,action,failure:result.failure||{code:'ACTION_FAILED'}});
         // Structured transport failures use the evidence memory. Legacy adapters
         // keep their existing route cache until they can supply certificates.
@@ -455,7 +514,9 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
         // movement or a block change; meanwhile excavate a new approach or explore.
         const unreachableFailure=['NO_PATH','START_UNSUPPORTED','SEARCH_BUDGET','STEP_STALLED'].includes(result.failure?.code)||/reachable|achievable|route|path|\u0434\u043e\u0441\u0442\u0438\u0436\u0438\u043c\u043e\u0439|\u043c\u0430\u0440\u0448\u0440\u0443\u0442|\u043f\u0443\u0442\u0438/i.test(result.detail||'');
         if (action.skill === 'dig' && unreachableFailure && finitePoint(action.args) && o?.self?.position) {
-          unreachable.set(key(action.args), {position: floor(action.args), from: {...o.self.position}, block: getBlock(action.args)?.name});
+          const origin = floor(o.self.position), position = floor(action.args);
+          unreachable.set(key(action.args), {position, origin, actionId:id, from:{...o.self.position}, block:getBlock(position)?.name,
+            stamp:client?.world ? routeStamp(origin,position) : null});
           while (unreachable.size > 256) unreachable.delete(unreachable.keys().next().value);
         }
         const attempts = (failures.get(id)?.attempts || 0) + 1;

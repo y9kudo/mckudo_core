@@ -1,3 +1,4 @@
+import {isTransientFailure} from './transient-failure.js';
 import { createHash } from 'node:crypto';
 import { jsonCopy, object } from './config.js';
 
@@ -5,7 +6,6 @@ const phases = new Set(['observe', 'understand', 'plan', 'act', 'verify', 'refle
 const canonical = v => Array.isArray(v) ? v.map(canonical) : object(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
 const digest = value => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex').slice(0, 32);
 const finite = n => Number.isFinite(n) && n >= 0;
-const transient = new Set(['STALE_WORLD', 'SERVER_CORRECTION', 'OCCUPIED', 'SUPPORT_CHANGED', 'UNLOADED', 'DYNAMIC_OBSTACLE']);
 const identity = c => JSON.stringify([c.kind, c.id, c.workflowId || '', c.stepId || '']);
 
 /** One decision service shared by rules, reactors, workflows and symbolic goals. No executor. */
@@ -28,6 +28,7 @@ export function createCognitiveEngine({ worldId, assess, maxEntries = 256, maxAs
     if (m.schemaVersion !== 1 || m.kind !== 'cognitive-engine' || m.worldId !== worldId || !Array.isArray(m.records) || m.records.length > 1024 || !Number.isSafeInteger(m.revision) || m.revision < 0) throw new Error('Cognitive memory belongs to another world or schema.');
     for (const r of m.records) {
       if (typeof r.key !== 'string' || !/^[a-f0-9]{32}$/.test(r.key) || records.has(r.key) || !['successes', 'failures', 'timedSamples'].every(k => Number.isSafeInteger(r[k]) && r[k] >= 0 && r[k] <= 1000000000) || !finite(r.meanDurationMs) || r.meanDurationMs > 86400000 || !Number.isSafeInteger(r.lastSeen) || r.lastSeen < 0) throw new Error('Cognitive experience record is invalid.');
+      if (r.streak !== undefined && (!Number.isInteger(r.streak) || r.streak < 0 || r.streak > 8)) throw new Error('Invalid failure streak.');
       records.set(r.key, r);
     }
     while (records.size > maxEntries) records.delete(records.keys().next().value); revision = m.revision;
@@ -38,7 +39,7 @@ export function createCognitiveEngine({ worldId, assess, maxEntries = 256, maxAs
     rank(observation, candidates) {
       if (!object(observation) || !Array.isArray(candidates) || candidates.length > 2048) throw new Error('Cognitive ranking requires an observation and at most 2048 candidates.');
       const eligible = candidates.filter(c => !c.blocked), highest = eligible.length ? Math.max(...eligible.map(c => c.priority)) : null;
-      let assessed = 0; const currentContext = context(observation);
+      let assessed = 0; const currentContext = context(observation), now = stamp();
       const ranked = candidates.map((candidate, order) => {
         if (!candidate || typeof candidate.id !== 'string' || typeof candidate.kind !== 'string' || !Number.isInteger(candidate.priority) || candidate.priority < -1000 || candidate.priority > 1000) throw new Error('Cognitive candidate identity or priority is invalid.');
         let learned = 0, uncertainty = 1, error = null;
@@ -51,25 +52,32 @@ export function createCognitiveEngine({ worldId, assess, maxEntries = 256, maxAs
             if (estimate.trained && uncertainty < .75) learned = estimate.cost;
           } catch (e) { error = String(e.message).slice(0, 160); }
         }
-        const r = candidate.action && records.get(recordKey(candidate, observation,currentContext)), samples = (r?.successes || 0) + (r?.failures || 0);
+        const key = candidate.action && recordKey(candidate, observation,currentContext);
+        const r = key && records.get(key), samples = (r?.successes || 0) + (r?.failures || 0);
         const failureCost = samples >= 3 ? r.failures / samples * 8 : 0;
         const timeCost = r?.timedSamples >= 2 ? Math.min(4, r.meanDurationMs / 5000) : 0;
-        const retained = committed?.id === identity(candidate) && committed.context === currentContext;
-        const estimatedCost = candidate.priority>=900?0:Math.max(0, learned + failureCost + timeCost - (retained ? commitmentMargin : 0));
-        return { candidate, order, estimatedCost, explanation: { id: candidate.id, kind: candidate.kind, priority: candidate.priority, blocked: candidate.blocked || null, learnedCost: learned, failureCost, timeCost, uncertainty, retained, estimatedCost, ...(error ? { error } : {}) } };
+        // Adapt on the first failure, then allow another trial as local conditions change.
+        const age = r ? now - r.lastSeen : Infinity;
+        const recentFailureCost = age >= 0 && age < 30000 ? Math.min(6, (r.streak ?? 0) * 2) * (1 - age / 30000) : 0;
+        const retained = Boolean(key && committed?.key === key);
+        const estimatedCost = candidate.priority>=900?0:Math.max(0, learned + failureCost + recentFailureCost + timeCost - (retained ? commitmentMargin : 0));
+        return { candidate, order, estimatedCost, explanation: { id: candidate.id, kind: candidate.kind, priority: candidate.priority, blocked: candidate.blocked || null, learnedCost: learned, failureCost, recentFailureCost, timeCost, uncertainty, retained, estimatedCost, ...(error ? { error } : {}) } };
       });
       ranked.sort((a, b) => Number(Boolean(a.candidate.blocked)) - Number(Boolean(b.candidate.blocked)) || b.candidate.priority - a.candidate.priority || a.estimatedCost - b.estimatedCost || a.order - b.order);
       ranks++; lastRanking = ranked.slice(0, 128).map(v => v.explanation);
       return ranked.map(v => v.candidate);
     },
-    commit(candidate, observation) { committed = { id: identity(candidate), context: context(observation) }; note('selected', { id: candidate.id, skill: candidate.action.skill }); },
+    commit(candidate, observation) { committed = { id: identity(candidate), key: recordKey(candidate, observation) }; note('selected', { id: candidate.id, skill: candidate.action.skill }); },
     record({ candidate, before, outcome, durationMs, verified = false, failureCode }) {
       if (!['success', 'failure', 'progress', 'cancelled'].includes(outcome)) throw new Error('Unknown cognitive action outcome.');
-      if (outcome === 'cancelled' || transient.has(failureCode) || outcome === 'progress' && !verified) { note('ignored', { id: candidate.id, outcome, reason: 'Cancelled, transient or unverified progress.' }); return false; }
+      if (outcome === 'cancelled' || isTransientFailure(failureCode) || outcome !== 'failure' && !verified) { note('ignored', { id: candidate.id, outcome, reason: 'Cancelled, transient or unverified outcome.' }); return false; }
       const key = recordKey(candidate, before), r = records.get(key) || { key, successes: 0, failures: 0, timedSamples: 0, meanDurationMs: 0, lastSeen: 0 };
       const field = outcome === 'failure' ? 'failures' : 'successes'; r[field] = Math.min(1000000000, r[field] + 1);
       if (verified && outcome !== 'failure' && finite(durationMs) && durationMs <= 86400000) { r.timedSamples = Math.min(1000000000, r.timedSamples + 1); r.meanDurationMs += (durationMs - r.meanDurationMs) / r.timedSamples; }
-      r.lastSeen = stamp(); records.delete(key); records.set(key, r); while (records.size > maxEntries) records.delete(records.keys().next().value);
+      const now = stamp();
+      const previous = now >= r.lastSeen && now - r.lastSeen < 30000 ? r.streak ?? 0 : 0;
+      r.streak = outcome === 'failure' ? Math.min(8, previous + 1) : 0;
+      r.lastSeen = now; records.delete(key); records.set(key, r); while (records.size > maxEntries) records.delete(records.keys().next().value);
       if (outcome === 'failure') committed = null;
       revision++; note('result', { id: candidate.id, outcome, verified }); return true;
     },

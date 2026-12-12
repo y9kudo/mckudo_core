@@ -15,7 +15,15 @@ class CostFrontier {
 function relevantOperators(operators,desired){
   const producers=new Map();for(const op of operators)for(const e of op.effects){if(!producers.has(e.fact))producers.set(e.fact,[]);producers.get(e.fact).push(op);}
   const facts=new Set(conditionFacts(desired)),queue=[...facts],selected=new Set();
-  for(let i=0;i<queue.length;i++)for(const op of producers.get(queue[i])||[]){if(selected.has(op.id))continue;selected.add(op.id);for(const fact of conditionFacts(op.requires))if(!facts.has(fact)){facts.add(fact);queue.push(fact);}}
+  for (let i=0; i<queue.length; i++) for (const op of producers.get(queue[i]) || []) {
+    if (selected.has(op.id)) continue;
+    selected.add(op.id);
+    // Negative inventory effects implicitly require enough stock, even without a guard.
+    const inputs = op.effects.filter(e => e.fact.startsWith('/inventory/') && e.add < 0);
+    for (const fact of [...conditionFacts(op.requires), ...inputs.map(e=>e.fact)]) {
+      if (!facts.has(fact)) { facts.add(fact); queue.push(fact); }
+    }
+  }
   return operators.filter(op=>selected.has(op.id));
 }
 export function conditionFacts(c) {
@@ -95,16 +103,17 @@ export function buildPlannerContext({ observation, goal, operators, skills }) {
 
 export function createSymbolicPlanner({ maxDepth = 16, maxNodes = 2000 } = {}) {
   if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 64 || !Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > 100000) throw new Error('maxDepth: 1–64, maxNodes: 1–100000.');
-  let stats={operators:0,relevantOperators:0,expanded:0,generated:0};
+  let stats={operators:0,relevantOperators:0,expanded:0,generated:0,dominated:0};
   return Object.freeze({ id: 'overmind:symbolic', apiVersion: 1,
     snapshot:()=>({...stats}),
     async plan(context, { signal }) {
       signal.throwIfAborted();
       const { goal, observation, operators, skills } = context;
+      stats={operators:operators.length,relevantOperators:0,expanded:0,generated:0,dominated:0};
       if (!knownCondition(goal.desired, observation)) throw new Error("The purpose refers to an unknown fact.");
       if (matches(goal.desired, observation)) return { steps: [], reason: "Target already achieved." };
       const available = relevantOperators(operators.filter(o => skills.includes(o.action.skill)),goal.desired);
-      stats={operators:operators.length,relevantOperators:available.length,expanded:0,generated:1};
+      stats.relevantOperators=available.length; stats.generated=1;
       const pointers = [...new Set([...conditionFacts(goal.desired), ...available.flatMap(o => [...conditionFacts(o.requires), ...o.effects.map(e => e.fact)])])].sort();
       // Search only over relevant facts; large entity lists do not multiply search memory.
       const seed = {};
@@ -116,25 +125,35 @@ export function createSymbolicPlanner({ maxDepth = 16, maxNodes = 2000 } = {}) {
         parent[path.at(-1)] = structuredClone(f.value);
       }
       const key = state => JSON.stringify(projectFacts(state, pointers));
-      // Depth belongs to the key: a cheaper long route must not hide a valid shorter one.
-      const queue = new CostFrontier(), visited = new Map([[key(seed) + ':0', 0]]);queue.push({state:seed,steps:[],cost:0});
+      // Keep the Pareto frontier. A cheaper but deeper route may run out of steps.
+      const queue = new CostFrontier(), visited = new Map();
+      function enqueue(state, steps, cost) {
+        const k = key(state), labels = visited.get(k) || [], depth = steps.length;
+        if (labels.some(v => v.depth <= depth && v.cost <= cost)) {
+          stats.dominated++;
+          return false;
+        }
+        const label = {depth, cost, active:true};
+        for (const v of labels) if (v.depth >= depth && v.cost >= cost) v.active = false;
+        visited.set(k, [...labels.filter(v=>v.active), label]);
+        queue.push({state, steps, cost, label});
+        return true;
+      }
+      enqueue(seed, [], 0);
       let generated = 1, expanded = 0, bounded = false;
       while (queue.length) {
         if (++expanded % 64 === 0) await yieldTurn();
         signal.throwIfAborted();
         const current = queue.pop();stats.expanded=expanded;stats.generated=generated;
-        if(current.cost!==(visited.get(key(current.state)+':'+current.steps.length)??Infinity))continue;
+        if (!current.label.active) continue;
         if (matches(goal.desired, current.state)) return { steps: current.steps, reason: `Model plan: ${current.steps.length} actions, value ${current.cost}, reviewed ${expanded} State.` };
         if (current.steps.length >= maxDepth) { bounded = true; continue; }
         for (let index=0;index<available.length;index++) {
           if(index&&index%128===0){await yieldTurn();signal.throwIfAborted();}
           const op=available[index];
           if (generated >= maxNodes) { bounded = true; break; }
-          const next = applyOperator(current.state, op); if (!next || key(next) === key(current.state)) continue;
-          const cost = current.cost + op.cost, k = key(next) + ':' + (current.steps.length + 1);
-          if ((visited.get(k) ?? Infinity) <= cost) continue;
-          visited.set(k, cost); generated++;
-          queue.push({ state: next, steps: [...current.steps, op.id], cost });
+          const next = applyOperator(current.state, op);
+          if (next && enqueue(next, [...current.steps, op.id], current.cost + op.cost)) generated++;
         }
       }
       return { steps: [], reason: bounded ? "Plan not found within the search budget." : "No way to reach a target with accessible operators and facts." };

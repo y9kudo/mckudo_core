@@ -22,6 +22,29 @@ export function explainCondition(condition, observation) {
   visit(condition);
   return { matched: matches(condition, observation), facts };
 }
+/** Unknown facts remain unknown under negation. A known branch can still settle a disjunction. */
+export function confirmedCondition(condition, observation) {
+  function evaluate(c) {
+    if (c.not) {
+      const result = evaluate(c.not);
+      return result === undefined ? undefined : !result;
+    }
+    if (c.all || c.any) {
+      const decisive = Boolean(c.any);
+      let unknown = false;
+      for (const child of c.all || c.any) {
+        const result = evaluate(child);
+        if (result === decisive) return decisive;
+        if (result === undefined) unknown = true;
+      }
+      return unknown ? undefined : !decisive;
+    }
+    if (!Object.hasOwn(c, 'exists') && !factAt(observation,c.fact).found) return undefined;
+    return matches(c,observation);
+  }
+  return evaluate(condition) === true;
+}
+
 export function matches(condition, observation) {
   if (!condition) return true;
   if (condition.all) return condition.all.every(c => matches(c, observation));

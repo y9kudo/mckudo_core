@@ -40,5 +40,8 @@ export function installEndEvidence(c,{clock=Date.now}={}) {
     c.endgame.ownDragonHits=(c.endgame.ownDragonHits||0)+1;
   });
   c.on('entityDead',e=>death(e,'entity-death-status'));
-  c.on('respawnPacket',()=>{crystals.clear();explosions.length=0;});
+  c.on('respawnPacket',()=>{
+    crystals.clear();explosions.length=0;ownHits.clear();
+    if (inEnd()) { delete c.endgame.exitPortal; delete c.endgame.dragonDeath; }
+  });
 }

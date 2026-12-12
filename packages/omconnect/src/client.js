@@ -123,6 +123,9 @@ export class OMConnect extends EventEmitter {
     };
     c.on('login', p => { this.state.entityId = p.entityId; worldState(p); this.emit('login', this.snapshot()); });
     c.on('abilities',p=>{this.state.allowFlying=Boolean(p.flags&4);this.state.creativeFlying=Boolean(p.flags&2);this.state.flyingSpeed=Number.isFinite(p.flyingSpeed)?p.flyingSpeed:.05;this.emit('abilities',{allowFlying:this.state.allowFlying,flying:this.state.creativeFlying});});
+    c.on('game_state_change', packet => {
+      if (packet.reason === 'win_game' || packet.reason === 4) this.emit('endCredits');
+    });
     c.on('respawn', p => {
       const changedDimension = this.state.dimension !== p.worldState?.name && this.state.health > 0;
       const expected = changedDimension && this.dimensionRequested === p.worldState?.name;

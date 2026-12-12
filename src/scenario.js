@@ -3,6 +3,7 @@ import { createBlockTaxonomy } from './taxonomy.js';
 import { createResourceReactor, planExploration } from './exploration.js';
 import { createNetherPortalBlueprint, planNetherPortal, observedNetherPortalFrame, triangulateEyes, fortressEvidence, dragonDecision } from './endgame.js';
 import {blockKey,createGroundShelterBlueprint,findGroundShelterSite,planConstruction} from './construction.js';
+import {confirmedReturn} from './expedition-evidence.js';
 import {recordHomeTrail,homeReturnWaypoint} from './home-route.js';
 const fields = { resources: ['targets'], netherResources:['targets','exploreDistance'], shelter:[], swim:['position'], navigate: ['position','range','bridge','excavate'], collect: ['item', 'count'], netherPortal: ['origin', 'axis'], travel: ['dimension'], blazeRods: ['count'], enderPearls: ['count'], eyes: ['count'], stronghold: [], endPortal: [], dragon: [] };
 const namespaced = s => typeof s === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(s);
@@ -55,7 +56,7 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
   }
   const idle = reason => ({ action: null, reason: String(reason).slice(0, 500) });
   const act = (skill, args, reason, priority = 10) => ({ action: { skill, args }, reason, priority });
-  const nameAt = p => { const b = getBlock?.(p); return b ? b.id || (b.name?.includes(':') ? b.name : 'minecraft:' + b.name) : null; };
+  const nameAt = p => { const b = getBlock?.(p); return b ? (typeof b.id === 'string' ? b.id : b.name?.includes(':') ? b.name : 'minecraft:' + b.name) : null; };
   const supply = (stepId, targets, o) => {
     const key = stepId + JSON.stringify(targets);
     if (!resources.has(key)) resources.set(key, resourceFactory ? resourceFactory(targets) : createResourceReactor({ catalog, taxonomy, targets, stations, exploration: getBlock ? { getBlock, radius: explorationRadius, mode: 'ores' } : undefined }));
@@ -176,9 +177,17 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       return plan.actions.length ? act(plan.actions[0].skill, plan.actions[0].args, "Construction and inspection Nether-portal.") : idle(plan.reason);
     }
     if (step.type === 'travel') {
-      if (o.dimension === step.dimension) return null;
-      const expected = step.dimension === 'minecraft:the_end' ? 'minecraft:end_portal' : 'minecraft:nether_portal';
-      const portal = blocks.find(b => b.name === expected);
+      const afterDragon = definition.steps[index - 1]?.type === 'dragon' && step.dimension === 'minecraft:overworld';
+      if (afterDragon && !(o.endgame?.dragonDeath?.confirmed && o.endgame.dragonDeath.ownDamageConfirmed)) return idle('Waiting for evidence of our dragon victory.');
+      if (o.dimension === step.dimension) {
+        if (afterDragon && !confirmedReturn(o.endgame)) return idle('No confirmed exit through the End fountain.');
+        return null;
+      }
+      const exiting = o.dimension === 'minecraft:the_end' && step.dimension === 'minecraft:overworld';
+      const expected = exiting || step.dimension === 'minecraft:the_end' ? 'minecraft:end_portal' : 'minecraft:nether_portal';
+      const distanceTo = b => Math.hypot(b.position.x-o.self.position.x,b.position.y-o.self.position.y,b.position.z-o.self.position.z);
+      const portal = blocks.filter(b => b.name === expected && (!getBlock?.(b.position) || nameAt(b.position) === expected))
+        .sort((a,b)=>distanceTo(a)-distanceTo(b))[0];
       if (portal) return act('enterPortal', { ...portal.position, dimension: step.dimension }, "Enter confirmed active portal.");
       const remembered = [...portals.values()].filter(b => b.dimension === o.dimension && b.name === expected).sort((a,b)=>Math.hypot(a.position.x-o.self.position.x,a.position.z-o.self.position.z)-Math.hypot(b.position.x-o.self.position.x,b.position.z-o.self.position.z))[0];
       if (remembered) {
@@ -191,6 +200,9 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
         // Never enter an old coordinate without confirming the current block.
         if (actual && nameAt(p) === expected && Math.hypot(p.x-o.self.position.x,p.y-o.self.position.y,p.z-o.self.position.z)<=96) return act('enterPortal', {...p,dimension:step.dimension}, "Return to previously observed and retested portal.");
         return explore(o,'surface',p);
+      }
+      if (exiting && Math.hypot(o.self.position.x, o.self.position.z) > 10) {
+        return act('navigate', {x:0, y:Math.floor(o.self.position.y), z:0, range:8, bridge:false}, 'Approach the central island fountain and look for active portal blocks.');
       }
       return idle(`No matching resource in observed terrain ${expected}.`);
     }

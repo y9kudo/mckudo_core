@@ -6,6 +6,8 @@ The cognitive service connects existing rules, reactors, workflows, symbolic goa
 
 It does not own a connection, write packets or run another movement loop. OMConnect still executes actions and applies physical checks. The symbolic model predicts possible effects; only new observations can confirm them.
 
+See [adaptive planning and recovery](ADAPTIVE-AI.md) for action selection, retry behavior and focused tests.
+
 ## Start with the existing agent API
 
 ```js

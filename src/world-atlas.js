@@ -1,3 +1,4 @@
+import {isTransientFailure} from './transient-failure.js';
 import { createSpatialMemory } from './spatial-memory.js';
 import { jsonCopy } from './config.js';
 
@@ -11,7 +12,6 @@ const hazard = n => /:(?:lava|fire|soul_fire|cactus|magma_block|powder_snow|swee
 const timestamp = n => Number.isSafeInteger(n) && n >= 0;
 const count = n => Number.isSafeInteger(n) && n >= 0 && n <= 1000000000;
 const bounded = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
-const transient = new Set(['STALE_WORLD', 'SERVER_CORRECTION', 'OCCUPIED', 'SUPPORT_CHANGED', 'UNLOADED', 'DYNAMIC_OBSTACLE']);
 const sameScope = (a, b) => ['serverId', 'worldId', 'minecraftVersion'].every(k => a?.[k] === b?.[k]);
 
 export function worldAtlasScope(client, worldId) {
@@ -146,7 +146,7 @@ export function createWorldAtlas({ scope, landmarks, memory, store, maxRegions =
       return changed;
     },
     recordTransition(event) {
-      if (event.outcome === 'cancelled' || transient.has(event.failureCode)) return false;
+      if (event.outcome === 'cancelled' || isTransientFailure(event.failureCode)) return false;
       if (!['success', 'failure'].includes(event.outcome)) throw new Error('Atlas transition outcome is invalid.');
       dimensionOK(event.dimension);
       if (!event.from || !event.to || !['x', 'y', 'z'].every(k => Number.isFinite(event.from[k]) && Number.isFinite(event.to[k]))) throw new Error('Atlas transition needs from/to.');

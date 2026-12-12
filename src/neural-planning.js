@@ -1,3 +1,4 @@
+import {isTransientFailure} from './transient-failure.js';
 import { jsonCopy } from './config.js';
 import {episodeHash,episodeNamespaceHash} from './learning/episode-provenance.js';
 
@@ -70,7 +71,7 @@ export function createNeuralPlanner({ worldId, memory, learningRate = .025, cloc
     },
     record({ before, after, action, outcome, detail = '', verified, failureCode, episodeId }) {
       if (!['success', 'failure', 'cancelled', 'progress'].includes(outcome)) throw new Error("Unknown outcome.");
-      if(mode==='evaluate'||outcome==='cancelled'||outcome==='progress'&&verified!==true||verified===false&&outcome==='success'||!skills.includes(action?.skill)||['STALE_WORLD','SERVER_CORRECTION','OCCUPIED','SUPPORT_CHANGED','UNLOADED','DYNAMIC_OBSTACLE'].includes(failureCode)) return false;
+      if(mode==='evaluate'||outcome==='cancelled'||outcome==='progress'&&verified!==true||verified===false&&outcome==='success'||!skills.includes(action?.skill)||isTransientFailure(failureCode)) return false;
       if(episodeId!==undefined&&(typeof episodeId!=='string'||!episodeId||episodeId.length>160))throw new Error('Planner episodeId must be a bounded string.');
       const hash=episodeId?episodeHash(episodeId):null;if(hash&&episodeHashes.has(hash))return false;
       const x = encode(before, action);

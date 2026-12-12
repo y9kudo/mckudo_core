@@ -19,7 +19,7 @@ export async function executeCollect(c, args, signal, { navigate }) {
   const onInventory = () => { if (gained() > 0) picked.abort(); };
   // A failed endpoint is not a new approach on the next 50 ms poll. Retry it
   // after the drop, feet cell or observed terrain changes, or try another cell.
-  const rejected = new Set(); let approachContext;
+  const rejected = new Set(); let approachContext, exhaustedSince;
   c.on('inventory', onInventory);
   try {
     while (Date.now() < until) {
@@ -39,7 +39,7 @@ export async function executeCollect(c, args, signal, { navigate }) {
       if (drop) {
         const base = floor(drop.position), candidates = [];
         const feet=floor(c.state.position),context=JSON.stringify([drop.id,base,feet,c.world.revision]);
-        if(context!==approachContext){rejected.clear();approachContext=context;}
+        if(context!==approachContext){rejected.clear();approachContext=context;exhaustedSince=undefined;}
         for (let y = base.y - 2; y <= base.y; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
           const target = { x: base.x + dx, y, z: base.z + dz };
           if (isAir(c.world.blockAt(target)) && isAir(c.world.blockAt({ ...target, y: y + 1 })) && isFullBlock(c.world.blockAt({ ...target, y: y - 1 }))) candidates.push(target);
@@ -60,7 +60,13 @@ export async function executeCollect(c, args, signal, { navigate }) {
           // pickup range. Do not let it starve the remaining valid approaches.
           rejected.add(targetKey);
         }
-      }
+        // Give pickup packets and falling drops time to arrive. Once all approaches
+        // are exhausted, yield to the mission until the local situation changes.
+        if (args.entityId !== undefined && c.state.onGround) {
+          exhaustedSince ??= Date.now();
+          if (Date.now() - exhaustedSince >= 900 && gained() <= 0) throw new Error('All observed pickup approaches exhausted without an inventory update.');
+        }
+      } else exhaustedSince = undefined;
       await delay(Math.max(0, Math.min(50, until - Date.now())), undefined, { signal });
     }
     signal.throwIfAborted();

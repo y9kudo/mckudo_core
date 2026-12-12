@@ -1,3 +1,4 @@
+import {isTransientFailure} from './transient-failure.js';
 import {createScenario} from './scenario.js';
 import {catalogFromMinecraftData} from './catalog.js';
 import {createMinecraftBrain} from './minecraft-brain.js';
@@ -48,7 +49,7 @@ export function dragonExpeditionScenario(){
 }
 
 /** Complete campaign definition, including a reusable multi-resource Nether objective. */
-export function fullExpeditionScenario(){
+export function fullExpeditionScenario({returnHome=false}={}){
   const scenario=dragonExpeditionScenario();scenario.name='OvermindMC: fresh spawn to the Ender Dragon';
   Object.assign(scenario.steps[0].targets,{'#logs':8,'minecraft:crafting_table':1});
   const home=scenario.steps.splice(scenario.steps.findIndex(s=>s.id==='first-shelter'),1)[0];
@@ -58,6 +59,10 @@ export function fullExpeditionScenario(){
   const rods=scenario.steps.find(s=>s.id==='blaze-rods');rods.type='netherResources';delete rods.count;
   rods.targets={'minecraft:blaze_rod':10,'minecraft:ender_pearl':24,'minecraft:nether_wart':3,'minecraft:soul_sand':1};
   scenario.steps=scenario.steps.filter(s=>s.id!=='ender-pearls');
+  if (returnHome) {
+    scenario.name = 'Arthas: fresh spawn to the End and back';
+    scenario.steps.push({id:'exit-end', type:'travel', dimension:'minecraft:overworld'});
+  }
   return scenario;
 }
 
@@ -90,12 +95,17 @@ export function createEndExpedition({client,worldId,scenario=endExpeditionScenar
   const catalog=catalogFromMinecraftData(client.registry,{recipeBook:client.recipeBook}),failures=new Map(),dragonCombat=createDragonPolicy({client});
   const explorer=createExplorationPlanner({world:client.world,onReady:()=>client.emit('planningReady')});
   let brain;
-  const objective=scenario.steps.some(s=>s.type==='dragon')?'defeat-dragon':scenario.steps.at(-1).type==='netherResources'?'visit-nether':'enter-end';
+  const roundTrip=scenario.steps.at(-2)?.type==='dragon' && scenario.steps.at(-1)?.type==='travel' && scenario.steps.at(-1).dimension==='minecraft:overworld';
+  const objective=roundTrip?'exit-end':scenario.steps.some(s=>s.type==='dragon')?'defeat-dragon':scenario.steps.at(-1).type==='netherResources'?'visit-nether':'enter-end';
   const journal=createCampaignJournal({clock,objective});
+  const resources = targets => createSurvivalReactor({
+    client, catalog, targets, priority:10, spatial:brain?.spatial, explorationPlanner:explorer, clock,
+    actionEvidence:brain?.actionEvidence
+  });
   const controller=createScenario({scenario,catalog,getBlock:p=>client.world.blockAt(p),strongholdSearch:strongholdSearch(client),explorationPlanner:explorer,memory:checkpoint,isOutdoor:position=>hasOpenSky({position,getBlock:p=>client.world.blockAt(p),maxY:client.world.minY+client.world.height}),
-    navigationFactory:step=>createNavigationGoal({client,position:step.position,range:step.range,bridge:step.bridge,excavate:step.excavate,catalog,clock,resourceFactory:targets=>createSurvivalReactor({client,catalog,targets,priority:10,spatial:brain?.spatial,explorationPlanner:explorer})}),
-    netherFactory:(step,memory)=>createNetherReactor({client,catalog,targets:step.targets,exploreDistance:step.exploreDistance,explorationPlanner:explorer,memory,clock,resourceFactory:targets=>createSurvivalReactor({client,catalog,targets,priority:10,spatial:brain?.spatial,explorationPlanner:explorer})}),
-    resourceFactory:targets=>createSurvivalReactor({client,catalog,targets,priority:10,spatial:brain?.spatial,explorationPlanner:explorer}),dragonCombat});
+    navigationFactory:step=>createNavigationGoal({client,position:step.position,range:step.range,bridge:step.bridge,excavate:step.excavate,catalog,clock,resourceFactory:resources}),
+    netherFactory:(step,memory)=>createNetherReactor({client,catalog,targets:step.targets,exploreDistance:step.exploreDistance,explorationPlanner:explorer,memory,clock,resourceFactory:resources}),
+    resourceFactory:resources,dragonCombat});
   controller.reactor.failureScope='action';controller.reactor.managesRetries=true;
   const failureKey=(dimension,action)=>JSON.stringify([dimension,action]);
   const react=controller.reactor.react;
@@ -112,7 +122,9 @@ export function createEndExpedition({client,worldId,scenario=endExpeditionScenar
   brain.on('action:finish',e=>{
     if(e.rule!==controller.reactor.id||!current)return;
     controller.recordResult(e,current);const key=failureKey(currentDimension,current);
-    if(e.outcome==='failure'){const attempts=(failures.get(key)?.attempts||0)+1;failures.set(key,{action:structuredClone(current),dimension:currentDimension,attempts,until:clock()+Math.min(60000,2000*2**Math.min(5,attempts)),reason:e.detail});}
+    if(e.outcome==='failure' && isTransientFailure(e.failure?.code)){
+      failures.set(key,{action:structuredClone(current),dimension:currentDimension,attempts:0,until:clock()+300,reason:e.detail});
+    } else if(e.outcome==='failure'){const attempts=(failures.get(key)?.attempts||0)+1;failures.set(key,{action:structuredClone(current),dimension:currentDimension,attempts,until:clock()+Math.min(60000,2000*2**Math.min(5,attempts)),reason:e.detail});}
     else if(e.outcome==='success')failures.delete(key);
     if(failures.size>256)failures.delete(failures.keys().next().value);current=null;
   });

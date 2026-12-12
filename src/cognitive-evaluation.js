@@ -1,3 +1,4 @@
+import {isTransientFailure} from './transient-failure.js';
 import {episodeHash,episodeNamespaceHash} from './learning/episode-provenance.js';
 import {createNeuralPlanner} from './neural-planning.js';
 import {jsonCopy} from './config.js';
@@ -16,7 +17,7 @@ export function evaluateCognitiveCheckpoint({baseline,candidate,evaluation,minSa
     if(typeof r.episodeId!=='string'||!r.episodeId||r.episodeId.length>160||ids.has(r.episodeId)||!['success','failure','progress'].includes(r.outcome))throw new Error('Evaluation episodes must be unique and have observed outcomes.');
     if(r.after?.self?.health!=null&&!Number.isFinite(r.after.self.health)||r.verified!==undefined&&typeof r.verified!=='boolean')throw new Error('Evaluation verification or health is invalid.');
     ids.add(r.episodeId);if(training.has(episodeHash(r.episodeId))||namespaces.has(episodeNamespaceHash(r.episodeId)))throw new Error('Evaluation episode overlaps training provenance.');
-    if(r.outcome==='progress'&&r.verified!==true||r.verified===false||['STALE_WORLD','SERVER_CORRECTION','OCCUPIED','SUPPORT_CHANGED','UNLOADED','DYNAMIC_OBSTACLE'].includes(r.failureCode))continue;
+    if(r.outcome==='progress'&&r.verified!==true||r.verified===false||isTransientFailure(r.failureCode))continue;
     const y=Number(r.outcome==='failure'||r.after?.self?.health!=null&&r.after.self.health<(r.before.self?.health??20));
     const x=a.assess(r.before,r.action).failureProbability,z=b.assess(r.before,r.action).failureProbability;
     const left=(x-y)**2,right=(z-y)**2;totals.baseline+=left;totals.candidate+=right;samples++;
