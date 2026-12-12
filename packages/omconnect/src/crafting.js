@@ -1,6 +1,7 @@
 import { isAir, isFullBlock } from './navigation.js';
 import {routeCanDig} from './movement.js';
 import {workstationAlcoves} from './station-site.js';
+import {OMActionError} from './failures.js';
 
 const EMPTY = { itemCount: 0 };
 const id = value => {
@@ -207,6 +208,10 @@ export async function ensureStation(c, args, signal, runtime) {
       }
       const stone = () => c.inventory.items().filter(i => stoneMaterials.has(i.name)).reduce((n, s) => n + s.count, 0);
       for (let attempts = 0; stone() < 8 && attempts < 8; attempts++) await runtime.run(c, { skill: 'gather', args: { block: 'stone', item: 'cobblestone', count: 1 } }, signal);
+    }
+    if (!gather && !chooseCraftingRecipe(c.registry,station,c.inventory.snapshot(),{recipeBook:c.recipeBook})) {
+      throw new OMActionError('INSUFFICIENT_RESOURCES',`No usable ${station} or ingredients for a replacement.`,
+        {complete:false,facts:{missingStation:'minecraft:'+station}});
     }
     await craft(c, { item: station, count: 1, gather }, signal, runtime);
   }

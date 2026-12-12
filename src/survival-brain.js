@@ -151,7 +151,16 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
   const response = (skill, args, reason) => ({ priority, action: { skill, args:preservePickaxeTier!==false&&['dig','navigate'].includes(skill)?{...args,preservePickaxeTier}:args }, reason });
   // A station in a different vertical part of a cave is an observation, not
   // proof that a craft can use it. Finish the approach or prepare a local one.
-  const station = item => (o.world?.sampledBlocks || []).some(b => b.name === item && distance(b.position, o.self.position) <= 32 && Math.abs(b.position.y-o.self.position.y)<=4);
+  const failedStations = new Map();
+  const stationInRange = b => distance(b.position,o.self.position) <= 32 && Math.abs(b.position.y-o.self.position.y) <= 4;
+  const station = item => (o.world?.sampledBlocks || []).some(b => {
+    if (b.name !== item || !stationInRange(b)) return false;
+    const id = item + '/' + key(b.position), failure = failedStations.get(id);
+    if (!failure) return true;
+    if (clock() < failure.until && distance(failure.from,o.self.position) < 6) return false;
+    failedStations.delete(id);
+    return true;
+  });
   const hasPickaxe = min => pickaxes.slice(min).some(n => count(o, n));
   const sourceCache = new Map(), observedByBlock = new Map();
   const sourceDistance=p=>distance(p,o.self.position)+Math.max(0,p.y-o.self.position.y-3)*4;
@@ -216,7 +225,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
   }
   let awaitingDecision = false;
   const updateMemory = () => {
-    if (dimension !== o.dimension) { releaseClaim(); failures.clear(); state.lastFailure=null; memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length = 0; pendingStep = null; heading = null; elevation=null; dimension = o.dimension; }
+    if (dimension !== o.dimension) { releaseClaim(); failures.clear(); failedStations.clear(); state.lastFailure=null; memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length = 0; pendingStep = null; heading = null; elevation=null; dimension = o.dimension; }
     for(const [id,failure]of unreachableRoutes)if(key(o.self.position)!==key(failure.from)||routeStamp(failure.from,failure.to)!==failure.stamp){unreachableRoutes.delete(id);failures.delete(id);}
     if (spatial) for (const b of spatial.entries({ dimension, near: floor(o.self.position) }).slice(0, maxMemory)) {
       if (!memory.has(key(b.position))) memory.set(key(b.position), { name: b.name, position: { ...b.position } });
@@ -544,6 +553,14 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       if (action.skill === 'navigate') explorationPlanner?.invalidate();
       const id = actionKey(action);
       if (result.outcome === 'failure') {
+        const missing = result.failure?.evidence?.facts?.missingStation;
+        if (result.failure?.code === 'INSUFFICIENT_RESOURCES' && ['minecraft:crafting_table','minecraft:furnace'].includes(missing)) {
+          for (const b of o?.world?.sampledBlocks || []) {
+            if (b.name !== missing || !stationInRange(b)) continue;
+            failedStations.set(missing+'/'+key(b.position), {from:{...o.self.position},until:clock()+60000});
+            if (failedStations.size > 64) failedStations.delete(failedStations.keys().next().value);
+          }
+        }
         if (isTransientFailure(result.failure?.code)) {
           failures.set(id, { attempts:0, until:clock() + 300 });
           if (failures.size > 256) failures.delete(failures.keys().next().value);
