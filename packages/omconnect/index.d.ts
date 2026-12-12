@@ -82,7 +82,8 @@ export interface AuthCode {user_code:string;verification_uri:string;expires_in:n
 export interface AuthenticationState {mode:'offline'|'microsoft';status:'offline'|'pending'|'device-code'|'authenticated';profile:{name:string;uuid:string}|null;}
 export interface OMOptions { host?: string; port?: number; username?: string; version?: string; auth?: 'offline'|'microsoft'; profilesFolder?:string;authTimeoutMs?:number;onMsaCode?:(code:AuthCode)=>void;realms?:{realmId:number}; viewDistance?: number; humanizeMode?:boolean; connectTimeoutMs?: number; fallSafety?:boolean; maxDrop?: number; fallHealthReserve?: number; maxFallDamage?: number; bridgeReserve?: number; bridgeItemValue?: (name: string,item: OMItem) => number; protection?:ProtectionOptions; }
 export interface OMState { status: 'disconnected' | 'connecting' | 'ready' | 'dead'; entityId: number | null; position: Position | null; velocity: Position; yaw: number; pitch: number; onGround: boolean; health: number | null; food: number | null; dimension: string | null; gameMode: string | number | null; allowFlying?:boolean; creativeFlying?:boolean; flyingSpeed?:number; environment?: Environment; sleeping?: boolean; sprinting?: boolean; sneaking?:boolean; frozen?: boolean; horizontalCollision?: boolean; shield?:boolean;shieldAvailable?:boolean;shieldDisabled?:boolean; }
-export interface OMMetrics { coordinationWaits?:number; packetsSent: number; corrections: number; actions: number; failures: number; maxTickMs: number; timing?: TickTimingSnapshot; navigation?: WorkSchedulerSnapshot; decoderWarnings: { message: string; at: number }[]; reactions: unknown[]; }
+export interface NavigationReplanEvent { code:'OCCUPIED'|'SUPPORT_CHANGED'; attempt:number; from:Position; goal:Position; }
+export interface OMMetrics { navigationReplans?:number; coordinationWaits?:number; packetsSent: number; corrections: number; actions: number; failures: number; maxTickMs: number; timing?: TickTimingSnapshot; navigation?: WorkSchedulerSnapshot; decoderWarnings: { message: string; at: number }[]; reactions: unknown[]; }
 export interface OMItem { name: string; item: string; type: number; count: number; slot: number; raw: any; }
 export interface OMTime { timeOfDay:number|null; isDay:boolean|null; age:number|null; }
 export interface EyeFlight {entityId:string;dimension:string;launched:Position;origin:Position;end:Position;samples:number;at:number;}
@@ -145,6 +146,7 @@ export declare class OMConnect {
   readonly endgame: EndEvidence;
   readonly metrics: OMMetrics;
   readonly trace: ActionTrace[];
+  on(event: 'navigationReplan', listener: (event: NavigationReplanEvent) => void): this;
   on(event: string, listener: (...args: any[]) => void): this;
   once(event: string, listener: (...args: any[]) => void): this;
   removeListener(event: string, listener: (...args: any[]) => void): this;

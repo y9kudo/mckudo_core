@@ -189,6 +189,11 @@ export function personalSpaceControl(state,control,entities,getBlock,ownId,{canM
   return {x:0,z:0,sprint:false,jump:false};
 }
 
+// Only movement observations can request a retry. Never replay a failed edit,
+// a coordination timeout, an airborne maneuver or a server correction.
+class RouteObstructed extends OMActionError {}
+const MAX_REPLANS = 4;
+
 export async function executeNavigate(c, args, signal, { place, dig, replans=0, segments=0 } = {}) {
   if (!validPoint(args)) throw new Error("Navigation: requires x/y/z.");
   if(c.state.gameMode==='creative'&&c.state.allowFlying&&args.creativeFlight!==false&&args.excavate!==true&&Math.hypot(args.x-c.state.position.x,args.z-c.state.position.z)>3){
@@ -217,6 +222,15 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
   if (route.status !== 'planned') throw new OMActionError(route.failure?.code || 'NO_PATH', route.reason, route.failure?.evidence);
   c.navigationDebug={dimension:c.state.dimension,status:'running',startedAt:Date.now(),goal:floor(args),strategy:route.strategy||'local-astar',partial:route.partial===true,segment:segments,index:0,steps:route.steps.slice(0,512).map(step=>({kind:step.kind,position:{...step.position}})),truncated:route.steps.length>512};
   const corrections = c.metrics.corrections, coordination=createNavigationCoordination(c,signal);let segment=null, bridgeWalk=false;
+  let retry, completedSteps=0, placed=0, estimatedDamage=0;
+  const canReroute=()=>{
+    // A detour cannot repair an exact, now-unsupported destination. Preserve
+    // the original observation instead of exhausting A* on an impossible goal.
+    if(range>0||route.partial)return true;
+    const goal=floor(args);
+    return isFullBlock(c.world.blockAt({...goal,y:goal.y-1})) &&
+      isAir(c.world.blockAt(goal)) && isAir(c.world.blockAt({...goal,y:goal.y+1})) && !occupied(goal);
+  };
   try {
     for (let i = 0; i < route.steps.length; i++) {
       c.navigationDebug.index=i;
@@ -233,9 +247,10 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
         await c.waitFor(()=>c.inventory.items().filter(i=>i.name===block.name).reduce((n,i)=>n+i.count,0)<before,{event:'inventory',signal,timeoutMs:2000});
         alive();
         if (!isFullBlock(c.world.blockAt(step.position))) throw new Error("The confirmed bridge support is gone.");
+        placed++; completedSteps++;
         continue;
       }
-      if (step.kind === 'dig') { if (!dig) throw new Error("No route mining operator."); c.stopMovement(); await dig({ ...step.position, block: step.expected }, signal); continue; }
+      if (step.kind === 'dig') { if (!dig) throw new Error("No route mining operator."); c.stopMovement(); await dig({ ...step.position, block: step.expected }, signal); completedSteps++; continue; }
       const corridor=(position,direction,length)=>safeCorridor(position,direction,length,p=>c.world.blockAt(p));
       const last=walkTarget(c.state,route.steps,i,corridor,{shortcuts:!c.navigationPolicy&&!c.navigationCoordinator&&!bridgeWalk});
       const continuing=!bridgeWalk&&continuesWalk(c.state,route.steps,last,corridor);
@@ -257,17 +272,17 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
         if(progress.update(c.state.position,target).stuck)throw new OMActionError('STUCK','No progress toward the local route endpoint.');
         if (c.metrics.corrections !== corrections) throw new OMActionError('SERVER_CORRECTION', 'The server corrected the position; replan from the corrected location.');
         if(c.state.onGround&&route.steps.slice(i,last+1).some(s=>occupied(s.position)&&Math.hypot(s.position.x+.5-c.state.position.x,s.position.z+.5-c.state.position.z)>.9)){
-          c.stopMovement();if(replans>=4)throw new OMActionError('OCCUPIED', "The route is occupied by other players; Need a new goal.");
-          await delay(100,undefined,{signal});return await executeNavigate(c,args,signal,{place,dig,replans:replans+1,segments});
+          throw new RouteObstructed('OCCUPIED', 'Another player entered the route.');
         }
         // Recheck the entire segment: a block may vanish while the bot is running.
         for (let check = i; check <= last; check++) {
           const p = route.steps[check].position;
-          if (!isAir(c.world.blockAt(p)) || !isAir(c.world.blockAt({ ...p, y: p.y + 1 })) || !isFullBlock(c.world.blockAt({ ...p, y: p.y - 1 })) || !volumeClearance({position:{x:p.x+.5,y:p.y,z:p.z+.5},getBlock:q=>c.world.blockAt(q)}).clear) throw new OMActionError('SUPPORT_CHANGED', "Support/The route has changed.");
+          if (!isAir(c.world.blockAt(p)) || !isAir(c.world.blockAt({ ...p, y: p.y + 1 })) || !isFullBlock(c.world.blockAt({ ...p, y: p.y - 1 })) || !volumeClearance({position:{x:p.x+.5,y:p.y,z:p.z+.5},getBlock:q=>c.world.blockAt(q)}).clear) throw new RouteObstructed('SUPPORT_CHANGED', 'The route lost support or clearance.');
         }
-        if(shortcut) {
+        if(shortcut || (step.kind==='walk' && segment.from.x!==endpoint.x && segment.from.z!==endpoint.z)) {
           const origin={...c.state.position,y:target.y},delta={x:target.x-origin.x,z:target.z-origin.z};
-          if(!safeCorridor(origin,delta,Math.min(2,Math.hypot(delta.x,delta.z)),p=>c.world.blockAt(p)))throw new OMActionError('SUPPORT_CHANGED','The steering corridor changed.');
+          const length=Math.min(2,Math.hypot(delta.x,delta.z));
+          if(length>0&&!safeCorridor(origin,delta,length,p=>c.world.blockAt(p)))throw new RouteObstructed('SUPPORT_CHANGED','The steering corridor changed.');
         }
         if(coordinated){
           const beforeWait=Date.now();
@@ -311,12 +326,35 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
       let previous=segment.from;
       if(shortcut)c.emit('navigationStep',{...segment,outcome:'success',healthAfter:c.state.health,skippedWaypoints:last-i,durationMs:Date.now()-segmentStartedAt});
       else for(let learned=i;learned<=last;learned++){const current=route.steps[learned];c.emit('navigationStep',{...segment,...learnedContexts[learned-i],from:previous,to:current.position,kind:current.kind,outcome:'success',healthAfter:learned===last?c.state.health:segment.health,durationMs:Date.now()-segmentStartedAt,timingEstimated:last>i,damageEstimated:last>i});previous=current.position;}
+      completedSteps+=last-i+1;
+      estimatedDamage+=step.fall?.estimatedDamage??0;
       segment=null;
       i = last;
     }
     c.navigationDebug.status='completed';c.navigationDebug.index=route.steps.length;
-  } catch(error){c.navigationDebug.status=signal.aborted?'cancelled':'failed';c.navigationDebug.reason=error.message;if(segment)c.emit('navigationStep',{...segment,outcome:signal.aborted?'cancelled':'failure',healthAfter:c.state.health,durationMs:Date.now()-segment.startedAt,reason:error.message,failureCode:error.code||'ACTION_FAILED'});throw error;
+  } catch(error){
+    c.navigationDebug.status=signal.aborted?'cancelled':'failed';
+    c.navigationDebug.reason=error.message;
+    if(error instanceof RouteObstructed && !signal.aborted && replans<MAX_REPLANS &&
+       c.state.onGround && !bridgeWalk && c.metrics.corrections===corrections &&
+       groundAnchor(c.state.position,p=>c.world.blockAt(p)) && canReroute()) {
+      retry=error;
+    } else {
+      if(segment)c.emit('navigationStep',{...segment,outcome:signal.aborted?'cancelled':'failure',healthAfter:c.state.health,durationMs:Date.now()-segment.startedAt,reason:error.message,failureCode:error.code||'ACTION_FAILED'});
+      throw error;
+    }
   } finally { coordination.release();c.stopMovement(); }
+  if(retry){
+    // Release the previous reservation before waiting or asking for a new path.
+    // A temporary obstacle is not evidence that a learned transition failed.
+    c.metrics.navigationReplans=(c.metrics.navigationReplans??0)+1;
+    c.emit('navigationReplan',{code:retry.code,attempt:replans+1,from:floor(c.state.position),goal:floor(args)});
+    await delay(100,undefined,{signal});
+    alive();
+    if(c.metrics.corrections!==corrections)throw new OMActionError('SERVER_CORRECTION','Position corrected while waiting to replan.');
+    const next=await executeNavigate(c,{...args,routeLease:undefined},signal,{place,dig,replans:replans+1,segments});
+    return {...next,steps:completedSteps+(next.steps??0),bridgeUsed:placed+(next.bridgeUsed??0),estimatedFallDamage:estimatedDamage+(next.estimatedFallDamage??0)};
+  }
   if(route.partial&&Math.max(...['x','y','z'].map(k=>Math.abs(Math.floor(c.state.position[k])-Math.floor(args[k]))))>range){
     if(segments>=255||Math.hypot(c.state.position.x-start.x-.5,c.state.position.y-start.y,c.state.position.z-start.z-.5)<.5)throw new OMActionError('STUCK','The segmented route did not make bounded progress toward its goal.');
     const next=await executeNavigate(c,{...args,routeLease:undefined},signal,{place,dig,replans,segments:segments+1});

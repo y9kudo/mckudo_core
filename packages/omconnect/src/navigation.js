@@ -68,6 +68,9 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
     for (const [dx, dz] of directions) for (const dy of dx && dz ? [0] : heights) {
       changes = node.edits; copied = false; excavated = node.excavated;
       const p = { x: node.p.x + dx, y: node.p.y + dy, z: node.p.z + dz };
+      // Drops are ordered shallowest first. Every deeper landing needs this
+      // same shaft, and only the single-step descent may excavate it.
+      if (dy < -1 && !air({ ...p, y: p.y + 1 })) break;
       if(occupied(p))continue;
       const diagonal=dx!==0&&dz!==0;
       if(diagonal&&(dy!==0||!isFullBlock(read({...p,y:p.y-1}))||[{x:node.p.x+dx,y:node.p.y,z:node.p.z},{x:node.p.x,y:node.p.y,z:node.p.z+dz}].some(q=>occupied(q)||!air(q)||!air({...q,y:q.y+1})||!isFullBlock(read({...q,y:q.y-1})))))continue;

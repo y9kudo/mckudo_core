@@ -19,6 +19,10 @@ const atlas=createWorldAtlas({scope:atlasScope});const atlasMemory:WorldAtlasMem
 createWorldAtlas({scope:atlasScope,memory:atlasMemory});atlas.returnCorridor({dimension:scope.dimension,from:{x:0,y:1,z:0},to:{x:1,y:1,z:0}}).requiresRevalidation;
 const store=await openWorldStore({path:':memory:',...atlasScope});createWorldAtlas({scope:atlasScope,store});store.readAtlasRecords({dimension:scope.dimension});store.close();
 const client=createOMConnect({username:'Typed'}),context=createNavigationContextReader({client,atlas});
+client.on('navigationReplan', event => {
+  const reason:'OCCUPIED'|'SUPPORT_CHANGED'=event.code;
+  void [reason,event.from.x,event.goal.z,event.attempt,client.metrics.navigationReplans];
+});
 const model=createNeuralNavigator({worldId:'typed'});model.assess({from:{x:0,y:1,z:0},to:{x:1,y:1,z:0},dimension:scope.dimension,context:context.read({x:0,y:1,z:0},{x:1,y:1,z:0})}).expectedDamage;
 createMinecraftBrain({client,worldId:'typed',worldIntelligence:{memory:atlasMemory,scope:atlasScope}}).atlas?.snapshot().regions;
 planFrontierExploration({position:{x:0,y:1,z:0},getBlock:()=>null}).frontier?.visitedNodes;

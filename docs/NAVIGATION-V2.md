@@ -36,7 +36,23 @@ try {
 
 `getBlock` must return live observed geometry or `null` for unknown cells. `getRevision` must change when that geometry changes. If no revision is supplied, cache validation compares saved observations. Occupancy, learned costs and world-edit callbacks bypass route caching unless the planner can prove their identity; existing action safety remains active.
 
-`plan` returns at most one local segment. `finalGoal` retains the requested target; `segmentGoal` identifies the intermediate target. `partial:true` means the overall target is still pending. A new request cancels an obsolete in-flight request. Search scheduling and node limits remain available.
+`plan` returns at most one local segment. `finalGoal` retains the requested target and `segmentGoal` identifies the intermediate target. Arrival tolerance applies at the final destination. Intermediate segments aim at their exact waypoint so a large tolerance cannot produce a stationary segment. A result with `partial:true` leaves the overall target pending. A new request cancels an obsolete in-flight request.
+
+The cache distinguishes node budgets. A different per-request block reader bypasses reuse, and boolean read views require fresh evidence checks. The session rechecks the supplied revision after asynchronous planning, including custom backends. Both `clear()` and `close()` discard routes, regional edges and incremental search state.
+
+## Changes during movement
+
+When a player enters the path or a walking corridor loses clearance or support, a grounded agent can request a new route. Diagonal steering checks the footprint between waypoints. OMConnect stops, releases the old reservation, waits 100 ms and searches from the observed position without the previous route lease. The request shares a limit of four such retries across its segments.
+
+An exact destination that loses its support remains a failure. Airborne movement, a narrow bridge crossing, failed edits, server corrections, cancellation and lost coordination grants do not enter this retry path. A transient event that triggers a detour does not train a failed transition.
+
+```js
+client.on('navigationReplan', ({code, attempt, from, goal}) => {
+  console.log(code, attempt, from, goal);
+});
+```
+
+`client.metrics.navigationReplans` counts retry requests. A request can still be cancelled or fail to find a path. Check the final action result and observed position before declaring arrival.
 
 ## Regional search
 
