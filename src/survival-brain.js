@@ -258,11 +258,13 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     if (!exploration || !client?.world) return { action: null, reason: `No available source ${item}; Unavailable.` };
     const ore = /(?:diamond|raw_iron|raw_gold|redstone|lapis_lazuli|gold_nugget|quartz|ancient_debris|coal|cobblestone|cobbled_deepslate)$/.test(item), p = floor(o.self.position);
     const levels=o.dimension==='minecraft:the_nether'?{ancient_debris:15,gold_nugget:32,quartz:32}:{diamond:-54,raw_iron:16,raw_gold:-16,redstone:-54,lapis_lazuli:0};
-    const destinationY = Math.max((client.world.minY ?? -64)+2,levels[item.replace(/^minecraft:/,'')]??p.y-8);
+    const vein = ore && preferred?.block?.endsWith('_ore') && safeDig(preferred.position)
+      && rid(getBlock(preferred.position).name) === preferred.block ? preferred.position : null;
+    const destinationY = Math.max((client.world.minY ?? -64)+2,vein?.y ?? levels[item.replace(/^minecraft:/,'')] ?? p.y-8);
     if (pendingStep && distance(p, pendingStep) < 0.5) pendingStep = null;
     // Before opening a shaft, test a known, walkable descent into a cave.
     // This is based on observed blocks and a complete route, never on an assumed void.
-    if (ore && !pendingStep && p.y > destinationY + 3) {
+    if (ore && !pendingStep && p.y > destinationY + 3 && (!vein || distance(vein,p)>16)) {
       cavePlanner??=explorationPlanner?.fork?.()??false;
       const buildingStone=/^minecraft:(?:cobblestone|cobbled_deepslate)$/.test(item);
       const caveOptions={position:p,getBlock,mode:'ores',visited,radius:buildingStone?8:32,maxNodes:1800,maxCandidates:buildingStone?8:24,maxDrop:1,context:'cave-before-shaft'};
@@ -386,6 +388,12 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
         const opening = exposeNearbyOre(sources);
         if (opening) return opening;
       }
+      // A distant vein is an excavation target, not a directly reachable face.
+      // Finish the supported step even when new scans add ore mid-descent.
+      const mining = exploration && digStaircase && client?.world && minTier >= 0;
+      if (mining && pendingStep && !ready.size && sources.some(s=>s.block.endsWith('_ore'))) {
+        return explore(item,sources[0]);
+      }
       // Prefer extending a local mine over chasing an exposed cave face many
       // levels below the surface, for which ordinary walking cannot find a path.
       if(exploration&&digStaircase&&client?.world&&minTier>=0&&sources.length&&sources.every(s=>s.position.y<o.self.position.y-4))return explore(item,sources[0]);
@@ -401,6 +409,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
         if(!immediate)return explore(item,sources[0]);
       }
       for (const source of sources) {
+        if (mining && source.block.endsWith('_ore') && source.position.y < o.self.position.y - 4) continue;
         const suspended=source.position.y>o.self.position.y+4&&isAir(getBlock({...source.position,y:source.position.y-1}))&&isAir(getBlock({...source.position,y:source.position.y-2}));
         if(client?.world&&client.registry&&minTier>=0&&(suspended||elevation?.key===key(source.position))){
           const access=planResourcePillar({position:o.self.position,target:source.position,getBlock,previous:elevation?.key===key(source.position)?elevation:null,

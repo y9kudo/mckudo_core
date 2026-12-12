@@ -34,6 +34,38 @@ test('a changed approach revives an ore target even with shared failure memory e
   blocks.set('1,64,3','stone');
   assert.deepEqual(observe(),first);
 });
+function shaft(ores, open) {
+  const blockAt = p => {
+    const k = [p.x,p.y,p.z].join(',');
+    const name = open.has(k) ? 'air' : ores.has(k) ? 'deepslate_diamond_ore' : 'deepslate';
+    return {...registry.blocksByName[name],position:p};
+  };
+  const client={registry,world:{blockAt,minY:-64}};
+  const reactor=createSurvivalReactor({client,catalog,targets:{'minecraft:diamond':1}});
+  const sampledBlocks = [...ores].map(k=>{
+    const [x,y,z] = k.split(',').map(Number);
+    return {name:'minecraft:deepslate_diamond_ore',position:{x,y,z}};
+  });
+  return ()=>reactor.react({dimension:'minecraft:overworld',inventory:{'minecraft:iron_pickaxe':1},
+    self:{health:20,food:20,position:{x:.5,y:-5,z:.5}},world:{sampledBlocks}}).action;
+}
+test('a remote exposed face cannot steal a local descent when a second vein is buried',()=>{
+  const ores=new Set(['3,-15,-6','16,-5,0']);
+  const open=new Set(['0,-5,0','0,-4,0','3,-14,-6']);
+  const observe=shaft(ores,open);
+  const a=observe();
+  assert.equal(a.args.block,'minecraft:deepslate');
+  assert.equal(a.args.y,-4);
+  open.add([a.args.x,a.args.y,a.args.z].join(','));
+  const b=observe();
+  assert.deepEqual([b.args.x,b.args.y,b.args.z],[a.args.x,-5,a.args.z]);
+});
+test('a known buried vein stops the descent at its observed elevation',()=>{
+  const open=new Set(['0,-5,0','0,-4,0','1,-5,0','1,-4,0']);
+  const a=shaft(new Set(['7,-5,0']),open)();
+  assert.equal(a.skill,'navigate');
+  assert.deepEqual([a.args.x,a.args.y,a.args.z],[1,-5,0]);
+});
 test('the approach leaves hazardous, protected, unsupported and non-terrain cells alone',()=>{
   for (const settings of [{hazard:true},{protectedWall:true},{unsupported:true},{wall:'crafting_table'},{exploration:false}]) {
     const action=mine(settings).observe();
