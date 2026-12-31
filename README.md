@@ -6,7 +6,7 @@
 
 [Quick start](#start-with-the-web-dashboard) · [Program builder](docs/PROGRAMS.md) · [API](docs/API.md) · [Planning](docs/PLANNING.md) · [Quality](docs/QUALITY.md) · [Contribute](CONTRIBUTING.md)
 
-OvermindMC is a reusable library for building Minecraft agents. Give an agent a resource goal, a sequence of tasks or a conditional program. The kernel plans prerequisites, reads the connected world and asks its client to execute actions. You can build programs in the local web dashboard or write JavaScript using the same public API.
+OvermindMC is an **Open Source SDK** for building Minecraft Java Edition agents with JavaScript or TypeScript. Give an agent a resource goal, a sequence of tasks or a conditional program. The kernel plans prerequisites, reads the connected world and asks its client to execute actions. You can build programs in the local web dashboard or write JavaScript using the same public API.
 
 Arthas beta3 makes ground travel more responsive to the terrain. Agents look into turns, slow down on exposed paths, yield to passing players and prepare spare tools for deep mining. [Navigation guide](docs/NAVIGATION-BETA3.md) · [Release notes](docs/releases/1.0.0-Arthas-beta3.md) · [Changelog](CHANGELOG.md).
 
