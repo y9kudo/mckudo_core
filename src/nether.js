@@ -1,6 +1,7 @@
 import {catalogFromMinecraftData,resourceId} from './catalog.js';
 import {createSurvivalReactor} from './survival-brain.js';
 import {planExploration} from './exploration.js';
+import {fortressAscent} from './fortress-ascent.js';
 import {isAir,isFullBlock,isHazard} from './navigation.js';
 import {wearsGold} from '../packages/omconnect/src/bartering.js';
 import {bridgeMaterials} from '../packages/omconnect/src/movement.js';
@@ -105,6 +106,30 @@ export function createNetherReactor({client,catalog=client?.registry&&catalogFro
       if(item==='minecraft:ender_pearl'&&barters<maxBarters&&wearsGold(o.equipment)&&owned(o,'minecraft:gold_ingot')){
         for(const target of piglins.filter(e=>e.isBaby===false&&!e.hostile).sort((a,b)=>distance(a.position,o.self.position)-distance(b.position,o.self.position))){const r=choose(act('barter',{entityId:target.id},"Barter one ingot and check inventory for pearls.",50));if(r)return r;}
       }
+    }
+    if(remaining['minecraft:blaze_rod']&&name(client.world.blockAt({...here,y:here.y-1}))==='nether_bricks'){
+      // A distant entity is a direction cue. Walk only toward a confirmed
+      // landing, leaving line of sight and attack decisions to the local hunt.
+      const distant=(o.entities||[]).filter(e=>e.name==='blaze'&&e.kind!=='player'&&!e.named&&point(e.position))
+        .map(e=>({p:floor(e.position),d:distance(e.position,here)})).filter(e=>e.d>32&&e.d<=112)
+        .sort((a,b)=>a.d-b.d).slice(0,3);
+      for(const {p} of distant){
+        let landing;
+        for(let drop=0;drop<=7;drop++){
+          const q={...p,y:p.y-drop};
+          if(!isAir(client.world.blockAt(q)))break;
+          if(name(client.world.blockAt({...q,y:q.y-1}))==='nether_bricks'&&safeFeet(q)){landing=q;break;}
+        }
+        if(!landing)continue;
+        const path=choose(act('navigate',{...landing,range:3,bridge:false,excavate:false,maxDrop:1,sprintJump:false},
+          'Follow the observed fortress walkway toward a distant blaze.'));
+        if(path)return path;
+      }
+    }
+    if((remaining['minecraft:blaze_rod']||remaining['minecraft:nether_wart'])&&
+        [...landmarks.values()].some(b=>fortress.has(name(b))&&distance(b.position,here)<20)){
+      const climb=fortressAscent(client,o,here,blocked);
+      if(climb)return act(climb.action.skill,climb.action.args,climb.reason);
     }
     if(remaining['minecraft:nether_wart']){
       for(const b of o.world?.sampledBlocks||[])if(name(b)==='nether_wart'&&Number(b.properties?.age)===3){const r=choose(act('dig',{...b.position,block:'minecraft:nether_wart'},"Harvest mature Nether wart."));if(r)return r;}

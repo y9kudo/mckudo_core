@@ -14,6 +14,56 @@ const fixture=(targets={'blaze_rod':1},extra={})=>{
   return {blocks,client,o,r:createNetherReactor({client,catalog,targets,...extra})};
 };
 
+function wallFixture(){
+  const f=fixture();
+  f.client.state={dimension:f.o.dimension};
+  f.client.protection=new OMProtection();
+  f.client.inventory={items:()=>[{name:'cobblestone',count:8}]};
+  for(let y=64;y<=68;y++)for(let z=0;z<=1;z++)f.blocks.set('1,'+y+','+z,solid('nether_bricks'));
+  f.o.world.sampledBlocks=[{name:'nether_bricks',position:{x:1,y:64,z:0}}];
+  return f;
+}
+
+test('a visible fortress parapet guides one verified upward step at a time and an exit onto masonry',()=>{
+  const {o,r,blocks,client}=wallFixture();
+  const action=r.react(o).action;
+  assert.deepEqual(action,{skill:'pillar',args:{count:1,block:'minecraft:cobblestone'}});
+  for(let y=64;y<69;y++)blocks.set('0,'+y+',0',solid('cobblestone'));
+  o.self.position.y=69;
+  client.pillarBlocks=new Map([['minecraft:the_nether/0,68,0',{}]]);
+  assert.deepEqual(r.react(o).action.args,{x:1,y:69,z:0,range:0,bridge:false,excavate:false,sprintJump:false,maxDrop:1});
+});
+
+test('a distant blaze guides travel between observed walkways without attacking through walls or bridging',()=>{
+  const {o,r,blocks}=fixture();
+  blocks.set('0,63,0',solid('nether_bricks'));
+  blocks.set('65,63,0',solid('nether_bricks'));
+  o.entities=[{name:'blaze',id:'22',position:{x:65.4,y:67,z:.7},visible:false}];
+  const step=r.react(o).action;
+  assert.equal(step.skill,'navigate');
+  assert.deepEqual(step.args,{x:65,y:64,z:0,range:3,bridge:false,excavate:false,maxDrop:1,sprintJump:false});
+  r.recordResult({outcome:'failure',detail:'No route'},step);
+  assert.notDeepEqual(r.react(o).action,step);
+  blocks.set('65,64,0',{...air,name:'lava'});
+  o.self.position.x=6;
+  blocks.set('6,63,0',solid('nether_bricks'));
+  assert.notDeepEqual(r.react(o).action,step);
+});
+
+test('a fortress ascent needs a clear column, a landing, supplies, edit permission and space for players',()=>{
+  for(const change of [
+    f=>f.blocks.set('0,67,0',{...air,name:'lava'}),
+    f=>f.blocks.set('0,67,0',solid('basalt')),
+    f=>f.blocks.set('1,69,0',{...air,name:'soul_fire'}),
+    f=>f.client.inventory.items=()=>[{name:'cobblestone',count:2},{name:'oak_planks',count:60}],
+    f=>f.client.protection.add({id:'no-build',dimension:f.o.dimension,min:{x:0,y:66,z:0},max:{x:0,y:66,z:0}}),
+    f=>f.o.entities.push({kind:'player',position:{x:.5,y:67,z:.5}})
+  ]){
+    const f=wallFixture();change(f);
+    assert.notEqual(f.r.react(f.o).action?.skill,'pillar');
+  }
+});
+
 test('the first Nether step leaves the portal without entering lava or cutting a path',()=>{
   const {blocks,o,r}=fixture();
   for(const y of [64,65,66])blocks.set('0,'+y+',0',{...air,name:'nether_portal'});
@@ -116,6 +166,29 @@ test('returning to a distant portal uses walking segments before the final entry
   o.self.position={x:60,y:34,z:54};
   assert.equal(controller.reactor.react(o).action.skill,'enterPortal');
 });
+test('a return to the Overworld mid-hunt reuses the last required travel step without completing the hunt',()=>{
+  const trip={id:'cross',type:'travel',dimension:'minecraft:the_nether'};
+  const hunt={id:'hunt',type:'netherResources',targets:{'minecraft:blaze_rod':1}};
+  const scenario={schemaVersion:1,name:'Retry a crossing',steps:[trip,hunt]};
+  const p={x:2,y:64,z:0},portal={name:'minecraft:nether_portal',position:p};
+  const o={dimension:'minecraft:overworld',self:{position:{x:0,y:64,z:0},health:20},inventory:{},world:{sampledBlocks:[portal]}};
+  let active=true;
+  const getBlock=q=>active&&q.x===2&&q.y===64&&q.z===0?portal:air;
+  const ctl=createScenario({scenario,catalog,getBlock});
+  assert.equal(ctl.reactor.react(o).action.skill,'enterPortal');
+  ctl.reactor.react({...o,dimension:trip.dimension,world:{sampledBlocks:[]}});
+  o.world.sampledBlocks=[];
+  const resume=createScenario({scenario,catalog,getBlock,memory:ctl.exportMemory()});
+  assert.equal(resume.reactor.react(o).action?.skill,'enterPortal');
+  assert.deepEqual(resume.snapshot().completed,['cross']);
+  assert.equal(resume.snapshot().current,'hunt');
+  active=false;
+  assert.notEqual(resume.reactor.react(o).action?.skill,'enterPortal');
+  active=true;
+  const local=createScenario({scenario:{...scenario,steps:[hunt]},catalog,getBlock});
+  assert.equal(local.reactor.react({...o,world:{sampledBlocks:[portal]}}).action,null);
+});
+
 test('a resumed scenario keeps its stage and Nether portal; restart rechecks equipment from the start',()=>{
   const definition={schemaVersion:1,name:'Roundtrip',steps:[{id:'gear',type:'resources',targets:{'minecraft:iron_sword':1}},{id:'rods',type:'blazeRods',count:1},{id:'back',type:'travel',dimension:'minecraft:overworld'}]};
   const p={x:2,y:64,z:0},first=createScenario({scenario:definition,catalog,getBlock:()=>({name:'nether_portal'})}),o={dimension:'minecraft:the_nether',self:{position:{x:0,y:64,z:0}},inventory:{'minecraft:iron_sword':1},world:{sampledBlocks:[{name:'minecraft:nether_portal',position:p}]},entities:[]};

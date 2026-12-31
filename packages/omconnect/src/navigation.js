@@ -114,7 +114,8 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
       if (dy < -1 && !air({ ...p, y: p.y + 1 })) break;
       if(occupied(p))continue;
       const diagonal=dx!==0&&dz!==0;
-      if(diagonal&&(dy!==0||!isFullBlock(read({...p,y:p.y-1}))||[{x:node.p.x+dx,y:node.p.y,z:node.p.z},{x:node.p.x,y:node.p.y,z:node.p.z+dz}].some(q=>occupied(q)||!air(q)||!air({...q,y:q.y+1})||!isFullBlock(read({...q,y:q.y-1})))))continue;
+      // The steering corridor assumes full-height support at both ends of a diagonal.
+      if(diagonal&&(dy!==0||!isFullBlock(read({...node.p,y:node.p.y-1}))||!isFullBlock(read({...p,y:p.y-1}))||[{x:node.p.x+dx,y:node.p.y,z:node.p.z},{x:node.p.x,y:node.p.y,z:node.p.z+dz}].some(q=>occupied(q)||!air(q)||!air({...q,y:q.y+1})||!isFullBlock(read({...q,y:q.y-1})))))continue;
       if (Math.max(Math.abs(p.x - start.x), Math.abs(p.z - start.z), Math.abs(p.y - start.y)) > maxDistance) continue;
       const floor = { ...p, y: p.y - 1 }, head = { ...p, y: p.y + 1 }, steps = []; let cost = (diagonal?Math.SQRT2:1) + Math.abs(dy) * 0.3, used = node.used, safe = true;
       // A one-block staircase can clear headroom without touching either support.

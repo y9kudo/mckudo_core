@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import {fillEndFrame,ignitePortal,enterPortal} from '../src/portals.js';
 import {planRoute,isAir} from '../src/navigation.js';
 import {walkingCell} from '../src/ground-height.js';
+import {stepPhysics} from '../src/physics.js';
+
+test('a grounded player can clear the soul sand lip, never an unknown edge, a wall or fire',()=>{
+  const air={name:'air',boundingBox:'empty',shapes:[]};
+  const sand={name:'soul_sand',boundingBox:'block',shapes:[[0,0,0,1,.875,1]]};
+  const stone={name:'soul_soil',boundingBox:'block',shapes:[[0,0,0,1,1,1]]};
+  const start={position:{x:-.3,y:53.875,z:.5},velocity:{x:0,y:-.0784,z:0},onGround:true,food:20};
+  const cross=(ground,obstruction=air,base=sand)=>stepPhysics(start,{x:1},p=>
+    p.y===53?p.x<0?base:ground:p.y===54&&p.x===0?obstruction:air);
+  const next=cross(stone);
+  assert.equal(next.position.y,54);
+  assert.ok(next.onGround&&next.position.x>-.3&&!next.horizontalCollision);
+  for(const result of [cross(undefined),cross(stone,stone),cross(stone,{...air,name:'soul_fire'}),
+    cross(stone,air,{...sand,name:'slab'})]){
+    assert.equal(result.position.y,53.875);
+    assert.ok(result.horizontalCollision);
+  }
+});
 
 test('arrival on a soul sand shore allows walking without treating slabs or an unobserved face as ground',()=>{
   const start={x:0,y:54,z:0},goal={x:1,y:54,z:0};
@@ -21,6 +39,21 @@ test('arrival on a soul sand shore allows walking without treating slabs or an u
   assert.notEqual(route({...sand,name:'oak_slab'}).status,'planned');
   assert.notEqual(route({...sand,shapes:[]}).status,'planned');
   assert.notEqual(route(null).status,'planned');
+});
+
+test('stepping off recessed soul sand uses an orthogonal exit before turning',()=>{
+  const start={x:0,y:54,z:0},goal={x:1,y:54,z:1};
+  const air={name:'air',boundingBox:'empty',shapes:[]};
+  const sand={name:'soul_sand',boundingBox:'block',shapes:[[0,0,0,1,.875,1]]};
+  const stone={name:'stone',boundingBox:'block',shapes:[[0,0,0,1,1,1]]};
+  const route=base=>planRoute({start,goal,range:0,maxDistance:3,maxNodes:40,
+    getBlock:p=>p.y!==53?air:p.x===0&&p.z===0?base:stone});
+  const exit=route(sand);
+  assert.equal(exit.status,'planned');
+  assert.equal(exit.steps.length,2);
+  assert.equal(exit.steps[0].position.x+exit.steps[0].position.z,1);
+  assert.deepEqual(exit.steps[1].position,goal);
+  assert.equal(route(stone).steps.length,1);
 });
 
 test('a player already in a Nether portal can step out but general navigation cannot enter it',()=>{

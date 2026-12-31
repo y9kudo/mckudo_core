@@ -1,6 +1,7 @@
 import { environmentAt } from './environment.js';
 import {predictElytraTick} from './vectorize.js';
-import {bodyBounds as bounds,collisionShapes,FULL_CUBE} from './traversal.js';
+import {bodyBounds as bounds,collisionShapes,FULL_CUBE,supportAt,volumeClearance} from './traversal.js';
+import {soulSandOffset} from './ground-height.js';
 const shift = (b, axis, v) => { b['min' + axis] += v; b['max' + axis] += v; };
 const intersects = (a, b, k) => ['X', 'Y', 'Z'].filter(n => n !== k).every(n => a['max' + n] > b['min' + n] + 1e-7 && a['min' + n] < b['max' + n] - 1e-7);
 // Grounded sneaking clips horizontal motion to observed collision support. An
@@ -76,6 +77,21 @@ export function stepPhysics(state, control, getBlock) {
     for (const b of obstacles) if (intersects(box, b, axis)) {
       if (move > 0 && box['max' + axis] <= b['min' + axis] + 1e-7) move = Math.min(move, b['min' + axis] - box['max' + axis]);
       if (move < 0 && box['min' + axis] >= b['max' + axis] - 1e-7) move = Math.max(move, b['max' + axis] - box['min' + axis]);
+    }
+    // A walk from the recessed soul sand surface meets the side of an
+    // ordinary floor. Lift only for a short, grounded, fully observed step.
+    if (axis !== 'Y' && onGround && state.onGround && !liquid && !gliding && !creativeFlying &&
+        Math.abs(move-before)>1e-7 && Math.abs(before)<=.4 && environment.support==='soul_sand') {
+      const base={x:Math.floor(p.x),y:Math.floor(p.y),z:Math.floor(p.z)};
+      const rise=soulSandOffset(getBlock(base));
+      if (rise && Math.abs(p.y+rise-base.y-1)<1e-7) {
+        const raised={...p,y:base.y+1}, next={...raised,[k]:p[k]+before};
+        const clearance=volumeClearance({position:next,getBlock});
+        if (clearance.clear && !clearance.water && volumeClearance({position:raised,getBlock}).clear &&
+            supportAt({position:next,getBlock,tolerance:.001}).supported) {
+          shift(box,'Y',rise); p.y=raised.y; move=before;
+        }
+      }
     }
     shift(box, axis, move); p[k] += move;
     if (Math.abs(move - before) > 1e-7) {

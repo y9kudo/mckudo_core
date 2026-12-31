@@ -125,7 +125,15 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     }
     const inv = o.inventory || {}, blocks = o.world?.sampledBlocks || [];
     if(step.type==='netherResources'){
-      if(o.dimension!=='minecraft:the_nether')return idle("For netherResources First, enter Neser.");
+      if(o.dimension!=='minecraft:the_nether'){
+        // Respawning can strand a running hunt in the Overworld. Repeat
+        // only a crossing already authorized and completed by this mission.
+        const crossing=definition.steps.slice(0,index).findLast(s=>s.type==='travel');
+        if(o.dimension==='minecraft:overworld'&&crossing?.dimension==='minecraft:the_nether'){
+          return reactStep(crossing,o)??idle('Waiting for the Nether crossing to complete.');
+        }
+        return idle('Enter the Nether before gathering Nether resources.');
+      }
       if(!netherFactory)return idle("Connect netherFactory Or use it createEndExpedition.");
       if(!nether.has(step.id))nether.set(step.id,netherFactory(step,memory?.nether?.[step.id]));
       activeNether=nether.get(step.id);const r=activeNether.react(o);
