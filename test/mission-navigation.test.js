@@ -16,6 +16,23 @@ function fixture(terrain,items=[]) {
 }
 async function planned(controller){for(let i=0;i<100&&controller.snapshot().planning;i++)await tick();assert.equal(controller.snapshot().planning,false);}
 
+test('a mission recenters an overhanging grounded player before asynchronous planning',()=>{
+  const f=fixture(p=>p.x<0&&p.y===100?stone:air);
+  f.client.state.position.x=.05;
+  const goal=createNavigationGoal({...f,position:{x:-5,y:101,z:0},bridge:false,excavate:true});
+  const action=goal.react(f.observation()).action;
+  assert.deepEqual(action,{skill:'navigate',args:{x:-1,y:101,z:0,range:0,bridge:false,excavate:false,maxDrop:1,sprintJump:false}});
+  f.client.state.onGround=false;
+  assert.equal(goal.react(f.observation()).action,null);
+});
+
+test('an occupied soul sand cell is the air coordinate above the recessed collision surface',()=>{
+  const f=fixture(p=>p.y===100?{...stone,name:'soul_sand',shapes:[[0,0,0,1,.875,1]]}:air);
+  f.client.state.position.y=100.875;
+  const goal=createNavigationGoal({...f,position:{x:0,y:101,z:0},range:0,bridge:false});
+  assert.equal(goal.react(f.observation()),null);
+});
+
 test('a planning timeout permits one verified ascent only when excavation is allowed and the client remains live',async()=>{
   for(const [excavate,disconnected,expected] of [[true,false,'navigate'],[false,false,undefined],[true,true,undefined]]){
     const f=fixture(p=>p.y<=100||p.x===1&&p.z===0&&p.y===101?stone:air);

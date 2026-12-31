@@ -5,7 +5,7 @@ import { createNetherPortalBlueprint, planNetherPortal, observedNetherPortalFram
 import {blockKey,createGroundShelterBlueprint,findGroundShelterSite,planConstruction} from './construction.js';
 import {confirmedReturn} from './expedition-evidence.js';
 import {recordHomeTrail,homeReturnWaypoint} from './home-route.js';
-import {isFullBlock} from './navigation.js';
+import {isAir,isFullBlock} from './navigation.js';
 import {findPortalSite,portalWorkPosition} from './portal-site.js';
 const fields = { resources: ['targets'], netherResources:['targets','exploreDistance'], shelter:['repairEntrance'], swim:['position'], navigate: ['position','range','bridge','excavate'], collect: ['item', 'count'], netherPortal: ['origin', 'axis', 'compact'], travel: ['dimension'], blazeRods: ['count'], enderPearls: ['count'], eyes: ['count'], stronghold: [], endPortal: [], dragon: [] };
 const namespaced = s => typeof s === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(s);
@@ -45,6 +45,7 @@ export function validateScenario(input) {
 export function createScenario({ scenario, catalog, taxonomy = createBlockTaxonomy(catalog), stations = {}, getBlock, explorationRadius = 24, resourceFactory, navigationFactory, strongholdSearch, dragonCombat, explorationPlanner,netherFactory,memory,isOutdoor }) {
   const definition = validateScenario(scenario), completed = [], resources = new Map(), origins = new Map(), shelters=new Map(), visited = [], portals = new Map();
   const navigation=new Map(),nether=new Map();let activeNether=null;
+  let recoveryPortalUntil=0;
   const rejectedSites=new Set();
   function rememberShelter(id,origin,wood){
     if(!definition.steps.some(s=>s.id===id&&s.type==='shelter')||shelters.has(id)||
@@ -125,11 +126,48 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     }
     const inv = o.inventory || {}, blocks = o.world?.sampledBlocks || [];
     if(step.type==='netherResources'){
+      const prior=definition.steps.slice(0,index);
+      const crossing=prior.findLast(s=>s.type==='travel');
+      // Waiting cannot restore health below the natural regeneration
+      // threshold. Keep the hunt open while reusing its own supply plan.
+      if(o.self?.health>0&&o.self.health<=8&&o.self.food<18&&crossing?.dimension==='minecraft:the_nether'&&
+          ['minecraft:overworld','minecraft:the_nether'].includes(o.dimension)){
+        const ration=['cooked_beef','cooked_porkchop','cooked_mutton','cooked_chicken','cooked_salmon',
+          'cooked_cod','bread','baked_potato','golden_carrot','apple','carrot'].map(id=>'minecraft:'+id);
+        const food=ration.find(id=>inv[id]>0);
+        if(food)return act('eat',{item:food},'Eat a carried ration to restore natural regeneration.',90);
+        const stock=prior.findLast(s=>s.type==='resources'&&ration.some(id=>s.targets[id]>0));
+        const back=definition.steps[index+1];
+        if(stock&&back?.type==='travel'&&back.dimension==='minecraft:overworld'){
+          if(o.dimension==='minecraft:the_nether'){
+            // Remaining inside a portal refreshes its cooldown. First leave
+            // the opening on a known pad, then allow time outside the field.
+            const here=Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(o.self.position[k])]));
+            if(nameAt(here)==='minecraft:nether_portal'){
+              recoveryPortalUntil=Infinity;
+              for(const dy of [0,-1])for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+                const pad={x:here.x+dx,y:here.y+dy,z:here.z+dz};
+                if(!isFullBlock(getBlock({...pad,y:pad.y-1}))||!isAir(getBlock(pad))||
+                    !isAir(getBlock({...pad,y:pad.y+1}))||dy<0&&!isAir(getBlock({...pad,y:pad.y+2})))continue;
+                return act('navigate',{...pad,range:0,bridge:false,excavate:false,maxDrop:1,sprintJump:false},
+                  'Step off the portal onto verified ground before returning for supplies.');
+              }
+              return idle('No clear, supported waiting area beside the portal.');
+            }
+            if(recoveryPortalUntil===Infinity)recoveryPortalUntil=Date.now()+16000;
+            if(Date.now()<recoveryPortalUntil)return idle('Waiting outside the portal for its cooldown.');
+            return reactStep(back,o)??idle('Waiting for the return crossing.');
+          }
+          recoveryPortalUntil=0;
+          const item=ration.find(id=>stock.targets[id]>0);
+          return supply(step.id+':ration',{[item]:Math.min(2,stock.targets[item])},o)??idle('Waiting for fresh supplies.');
+        }
+      }
       if(o.dimension!=='minecraft:the_nether'){
         // Respawning can strand a running hunt in the Overworld. Repeat
         // only a crossing already authorized and completed by this mission.
-        const crossing=definition.steps.slice(0,index).findLast(s=>s.type==='travel');
         if(o.dimension==='minecraft:overworld'&&crossing?.dimension==='minecraft:the_nether'){
+          if(o.self?.health<=8&&o.self.food>=18)return idle('Recover health before returning to the Nether.');
           return reactStep(crossing,o)??idle('Waiting for the Nether crossing to complete.');
         }
         return idle('Enter the Nether before gathering Nether resources.');

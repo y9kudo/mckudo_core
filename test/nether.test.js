@@ -166,6 +166,33 @@ test('returning to a distant portal uses walking segments before the final entry
   o.self.position={x:60,y:34,z:54};
   assert.equal(controller.reactor.react(o).action.skill,'enterPortal');
 });
+test('an injured hunter without food uses an authorized return and restocks before re-entry',()=>{
+  const steps=[
+    {id:'food',type:'resources',targets:{'minecraft:cooked_beef':2}},
+    {id:'enter',type:'travel',dimension:'minecraft:the_nether'},
+    {id:'hunt',type:'netherResources',targets:{'minecraft:blaze_rod':1}},
+    {id:'back',type:'travel',dimension:'minecraft:overworld'}
+  ];
+  const portal={name:'minecraft:nether_portal',position:{x:1,y:64,z:0}};
+  const scenario={schemaVersion:1,name:'Recover before hunting',steps};
+  const o={dimension:'minecraft:the_nether',self:{position:{x:0,y:64,z:0},health:7,food:17},inventory:{},world:{sampledBlocks:[portal]}};
+  const getBlock=p=>p.y===63?solid('soul_soil'):p.x===1&&p.z===0&&p.y===64?portal:air;
+  const ctl=createScenario({scenario,catalog,getBlock,resourceFactory:targets=>({
+    react:()=>({action:{skill:'gather',args:{targets}}})
+  })});
+  ctl.reactor.react({...o,inventory:{'minecraft:cooked_beef':2},self:{...o.self,health:20}});
+  assert.equal(ctl.reactor.react(o).action?.args.dimension,'minecraft:overworld');
+  const onSill={...o,self:{...o.self,position:{x:1.5,y:64,z:.5}}};
+  assert.equal(ctl.reactor.react(onSill).action?.skill,'navigate');
+  assert.equal(ctl.reactor.react(o).action,null);
+  const restock=ctl.reactor.react({...o,dimension:'minecraft:overworld'}).action;
+  assert.deepEqual(restock.args.targets,{'minecraft:cooked_beef':2});
+  o.inventory['minecraft:cooked_beef']=1;
+  assert.equal(ctl.reactor.react(o).action?.skill,'eat');
+  assert.deepEqual(ctl.snapshot().completed,['food','enter']);
+  assert.equal(ctl.snapshot().current,'hunt');
+});
+
 test('a return to the Overworld mid-hunt reuses the last required travel step without completing the hunt',()=>{
   const trip={id:'cross',type:'travel',dimension:'minecraft:the_nether'};
   const hunt={id:'hunt',type:'netherResources',targets:{'minecraft:blaze_rod':1}};

@@ -1,5 +1,6 @@
-import { planRouteAsync, readRouteWorld } from '../packages/omconnect/src/navigation.js';
-import { bridgeMaterials, routeCanDig } from '../packages/omconnect/src/movement.js';
+import { planRouteAsync, readRouteWorld, isAir } from '../packages/omconnect/src/navigation.js';
+import { bridgeMaterials, groundAnchor, routeCanDig } from '../packages/omconnect/src/movement.js';
+import {walkingCell} from '../packages/omconnect/src/ground-height.js';
 import { editDecision } from '../packages/omconnect/src/protection.js';
 import { createBlockTaxonomy } from './taxonomy.js';
 import { leaseNavigationRoute } from '../packages/omconnect/src/route-lease.js';
@@ -42,14 +43,26 @@ export function createNavigationGoal({ client, position, range=1, bridge=true, e
       if(!o.self?.position)return idle("Navigation requires a observed position.");
       dimension??=o.dimension;
       if(o.dimension!==dimension)return idle("Measurement changed. Set a new target in the current measurement.");
-      const start=floor(o.self.position);
+      const start=walkingCell(o.self.position,getBlock);
       recoveryContext=JSON.stringify([o.dimension,key(start),client.inventory.revision,client.protection?.revision,[start,goal].map(p=>{const b=client.world.blockAt(p);return b?.stateId??b?.name??null;}),[...client.entities.values()].filter(e=>e.kind==='player'&&e.position&&Math.hypot(e.position.x-start.x,e.position.y-start.y,e.position.z-start.z)<16).map(e=>String(e.id)+':'+key(floor(e.position))).sort()]);
       if(blockedContext===recoveryContext){
         if(failureView&&!failureView()){blockedContext=undefined;recovery.reset();ready=null;}
         else return idle('Navigation retry budget exhausted for the current goal and observed context.');
       }
-      if(client.state.onGround && ['x','y','z'].every(k=>Math.abs(start[k]-goal[k])<=range))return null;
       if(!client.state.onGround)return idle("Before planning, wait for a steady support.");
+      // The body may still rest on the edge of a block behind its center.
+      // Let the movement executor recheck that overlap and center the body
+      // before the asynchronous search tries to start in mid-air.
+      if(Math.abs(o.self.position.y-start.y)<1e-6&&isAir(getBlock({...start,y:start.y-1}))){
+        const anchor=groundAnchor(o.self.position,getBlock);
+        if(anchor&&!occupied(anchor)){
+          issued={position:anchor,dimension:o.dimension};
+          ready=null;
+          return {priority:20,reason:'Center on the observed edge support before planning.',
+            action:{skill:'navigate',args:{...anchor,range:0,bridge:false,excavate:false,maxDrop:1,sprintJump:false}}};
+        }
+      }
+      if(['x','y','z'].every(k=>Math.abs(start[k]-goal[k])<=range))return null;
       if (excavate) trail.observe(start);
       for(const [k,v] of failed)if(v.until<=clock())failed.delete(k);
       if(ascentMode){const next=ascentDecision(start);if(next)return next;ascentMode=false;}
