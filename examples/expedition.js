@@ -2,13 +2,20 @@ import {mkdir,writeFile,rename} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createOMConnect} from '../omconnect/index.js';
-import {OVERMIND,createEndExpedition,fullExpeditionScenario} from '../overmindmc.js';
-const scenario=fullExpeditionScenario({returnHome:true});
+import {OVERMIND,createEndExpedition,fullExpeditionScenario,activePortalExpeditionScenario} from '../overmindmc.js';
+const portalSurvey=process.argv.includes('--active-portal');
+const localWorld=process.argv.includes('--local-world');
+const visitNether=process.argv.includes('--visit-nether');
+if(visitNether&&!portalSurvey)throw new Error('Use --visit-nether with --active-portal. The standard expedition already visits the Nether.');
+const scenario=portalSurvey?activePortalExpeditionScenario({visitNether}):fullExpeditionScenario({returnHome:true});
 if(process.argv.includes('--check'))console.log(JSON.stringify({name:scenario.name,stages:scenario.steps.map(s=>s.id)},null,2));
 else{
   const player=process.env.MC_NAME||'ArthasAgent',worldId=process.env.MC_WORLD_ID||'my-survival-world';
   const file=process.env.MC_REPORT||'data/expedition/report.json',stop=new AbortController();
-  const client=createOMConnect({username:player,host:process.env.MC_HOST||'127.0.0.1',port:Number(process.env.MC_PORT||25565),version:process.env.MC_VERSION||'1.21.1',auth:'offline'});
+  const host=process.env.MC_HOST||'127.0.0.1';
+  if(localWorld&&!['localhost','127.0.0.1','::1'].includes(host))throw new Error('Use --local-world only with your own loopback server.');
+  const client=createOMConnect({username:player,host,port:Number(process.env.MC_PORT||25565),version:process.env.MC_VERSION||'1.21.1',auth:'offline',
+    ...(localWorld?{finishBasicPickaxes:true,protection:{structureRadius:0,structures:false}}:{})});
   let expedition,activeAction=null,totalActions=0,lastSave=0;const actions=[];
   const report={version:OVERMIND.version,player,worldId,status:'running',startedAt:new Date().toISOString(),goalStages:scenario.steps.map(({id,type})=>({id,type}))};
   for(const s of ['SIGINT','SIGTERM'])process.once(s,()=>{stop.abort();client.pending?.abort.abort();});
@@ -24,8 +31,11 @@ else{
     if(!['survival',0].includes(client.state.gameMode)||client.state.dimension!=='minecraft:overworld'||Object.keys(client.inventory.snapshot()).length||Object.values(client.inventory.equipment()).some(Boolean))throw new Error('Use a new Survival player with empty inventory and equipment in the Overworld.');
     report.initial=client.snapshot();
     report.originFromZero=true;
-    report.full=true;
-    expedition=createEndExpedition({client,worldId,scenario});
+    report.full=!portalSurvey||visitNether;
+    report.profile=portalSurvey?'active-portal':'standard';
+    report.localWorld=localWorld;
+    expedition=createEndExpedition({client,worldId,scenario,portalSurvey,manageSpoil:localWorld,
+      villageSupplies:localWorld||portalSurvey});
     expedition.brain.on('action:start',e=>{activeAction=e.action;});
     expedition.brain.on('action:finish',e=>{totalActions++;actions.push(e);if(actions.length>25)actions.shift();activeAction=null;console.log(e.skill,e.outcome,e.detail);});
     while(!stop.signal.aborted&&client.state.status==='ready'&&!client.connectionAbort.signal.aborted){

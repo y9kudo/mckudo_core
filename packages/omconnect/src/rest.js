@@ -8,7 +8,7 @@ const floor=p=>Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(p[k])]));
 
 export async function prepareBed(c,args,signal,runtime){
   overworld(c);
-  const found=await c.world.findBlocks({classes:['#beds'],position:c.state.position,radius:32,count:16,signal});
+  const found=await c.world.findBlocks({classes:['#beds'],position:c.state.position,radius:args.localOnly===true?8:32,count:16,signal});
   for(const bed of found.blocks.filter(b=>!b.properties.occupied)){
     try{await runtime.approach(c,bed.position,signal);return {ok:true,position:bed.position,created:false};}catch{signal.throwIfAborted();}
   }

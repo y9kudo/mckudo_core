@@ -29,12 +29,15 @@ import {climbLadder} from './ladder.js';
 import {bridgeTo} from './bridge.js';
 import {predictFallLanding,planPearlEscape,planIslandPearl} from './fall-safety.js';
 import {perchedDragonHead} from './dragon-melee.js';
+import {dodgeDragon} from './dragon-evasion.js';
 import {executeCreativeFly} from './creative-flight.js';
 import {barter} from './bartering.js';
+import {tradeVillager} from './villager.js';
+import {fillWaterBucket} from './water.js';
 import {planRetreatExcavation} from './retreat.js';
 import {traceVisibility,visiblePlacementCell} from './visibility.js';
 export { miningTime, chooseMiningTool } from './equipment.js';
-export const OM_SKILLS = Object.freeze(['barter', 'creativeTake', 'creativeFly', 'potFlower', 'bridgeTo', 'climbLadder', 'fly', 'inspectStorage', 'takeStorage', 'depositStorage', 'labelStorage', 'swim', 'menuClick', 'mount', 'dismount', 'look', 'lookAtPlayer', 'lootChest', 'select', 'equipArmor', 'prepareBed', 'sleep', 'goto', 'navigate', 'pillar', 'descendPillar', 'evade', 'dig', 'gather', 'collect', 'place', 'craft', 'smith', 'ensureStation', 'smelt', 'attack', 'attackDragon', 'combat', 'guard', 'waterGuard', 'waterClutch', 'escapePearl', 'shoot', 'drop', 'eat', 'wait', 'ignitePortal', 'fillEndFrame', 'throwEye', 'enterPortal']);
+export const OM_SKILLS = Object.freeze(['barter', 'tradeVillager', 'creativeTake', 'creativeFly', 'potFlower', 'bridgeTo', 'climbLadder', 'fly', 'inspectStorage', 'takeStorage', 'depositStorage', 'labelStorage', 'swim', 'menuClick', 'mount', 'dismount', 'look', 'lookAtPlayer', 'lootChest', 'select', 'equipArmor', 'prepareBed', 'sleep', 'goto', 'navigate', 'pillar', 'descendPillar', 'evade', 'dig', 'gather', 'collect', 'place', 'craft', 'smith', 'ensureStation', 'smelt', 'attack', 'attackDragon', 'combat', 'guard', 'fillWaterBucket', 'waterGuard', 'waterClutch', 'escapePearl', 'shoot', 'drop', 'eat', 'wait', 'ignitePortal', 'fillEndFrame', 'throwEye', 'enterPortal']);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const floor = p => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) });
@@ -74,8 +77,14 @@ function placementCursor(block,direction){
 async function select(c, itemName, signal) {
   alive(c, signal);
   if (c.containers.current || c.inventory.cursor) throw new Error("Before changing items, close the window and clear the cursor.");
-  const item = typeof itemName === 'object' ? c.inventory.slots[itemName.slot] : c.inventory.items().find(i => i.name === name(itemName));
+  const held=c.inventory.held();
+  const item = typeof itemName === 'object' ? c.inventory.slots[itemName.slot] :
+    held?.name===name(itemName)?held:
+    c.inventory.slots.slice(36,45).find(i=>i?.name===name(itemName))??c.inventory.items().find(i => i.name === name(itemName));
   if (!item || typeof itemName === 'object' && item.type !== itemName.type) throw new Error("The selected item is missing or changed.");
+  // Swapping two indistinguishable stacks is a no-op on a vanilla server.
+  // There is no slot update to wait for when the requested stack is held.
+  if(held&&item.type===held.type&&item.raw&&JSON.stringify(item.raw)===JSON.stringify(held.raw))return held;
   if (item.slot >= 36 && item.slot <= 44) {
     if (c.inventory.selected !== item.slot - 36) c.nextAttackAt = performance.now() + weaponProfile(item.name).cooldownMs;
     c.inventory.selected = item.slot - 36; c.write('held_item_slot', { slotId: c.inventory.selected }); return item;
@@ -252,6 +261,8 @@ export async function runAction(c, action, signal) {
   if (skill === 'evade') {
     if (!point(args.from)) throw new Error("evade.from: Need a known point of danger.");
     if(c.state.dimension==='minecraft:the_end'){
+      const step=await dodgeDragon(c,signal);
+      if(step)return step;
       const exit=await cloudEscape(c,signal);
       if(exit)return navigate(c,exit,signal);
     }
@@ -314,6 +325,7 @@ export async function runAction(c, action, signal) {
   if (skill === 'look') { if (!point(args)) throw new Error('look: x/y/z.'); c.lookAt(args); await c.waitForLook?.({ signal }); return { ok: true }; }
   if (skill === 'craft') return craft(c, args, signal, { run: runAction, approach });
   if (skill === 'barter') return barter(c,args,signal,{select,run:runAction});
+  if (skill === 'tradeVillager') return tradeVillager(c,args,signal);
   if (skill === 'smith') return smith(c, args, signal, { run: runAction, approach });
   if (skill === 'ensureStation') return ensureStation(c, args, signal, { run: runAction, approach });
   if (skill === 'smelt') return smelt(c, args, signal, { run: runAction, approach });
@@ -491,6 +503,7 @@ export async function runAction(c, action, signal) {
     try{await c.waitFor(()=>c.endgame.ownDragonHits>hits||before!==null&&(dragon.metadata?.health??before)<before,{signal,event:'entity',timeoutMs:700});}catch{}
     return {ok:true,sent:true,criticalAttempted,damageConfirmed:(c.endgame.ownDragonHits||0)>hits||before!==null&&(dragon.metadata?.health??before)<before,headId};
   }
+  if (skill === 'fillWaterBucket') return fillWaterBucket(c,args,signal,select);
   if (skill === 'waterGuard') {
     if(c.state.dimension==='minecraft:the_nether')throw new Error("Water evaporates in the Nether; waterGuard unavailable.");
     const foot=floor(c.state.position),below={...foot,y:foot.y-1};
@@ -591,9 +604,36 @@ async function prepareShield(c,signal){
   if(c.inventory.selected!==previous&&c.inventory.slots[36+previous])await select(c,c.inventory.slots[36+previous],signal);
 }
 
+async function throwAtCrystal(c,args,signal){
+  const target=c.entities.get(Number(args.entityId));
+  const solve=()=>{
+    alive(c,signal);
+    if(!c.state.onGround||c.state.dimension!=='minecraft:the_end'||target?.name!=='end_crystal'||
+       c.entities.get(Number(args.entityId))!==target||distance(c.state.position,target.position)<Math.max(12,args.minDistance??0)||
+       c.state.health<=Math.max(8,args.retreatHealth??0))throw new Error('A stationary throw needs an observed crystal at a safe distance.');
+    const origin={...c.state.position,y:c.state.position.y+1.52};
+    const solution=solveAim({origin,target:{...target.position,y:target.position.y+1},weapon:'snowball',getBlock:p=>c.world.blockAt(p)});
+    if(solution.status!=='aimed')throw new Error('No clear snowball trajectory.');
+    return solution;
+  };
+  solve();
+  c.stopMovement();
+  await select(c,'snowball',signal);
+  const tracking=new AimTracking();
+  tracking.update(c,solve(),signal);
+  await c.waitForLook?.({signal});
+  const solution=solve(),before=c.inventory.count('snowball');
+  if(!before||c.inventory.held()?.name!=='snowball'||tracking.update(c,solution,signal)>.8)throw new Error('Wait for a stable throw.');
+  c.sendPosition();
+  c.write('use_item',{hand:0,sequence:++c.sequence,rotation:{x:c.state.yaw,y:c.state.pitch}});
+  c.emit?.('shotReleased',{entityId:target.id,weapon:'snowball',ticks:solution.ticks});
+  await c.waitFor(()=>c.inventory.count('snowball')<before,{event:'inventory',signal,timeoutMs:2500});
+  return {ok:true,shotServerConfirmed:true,hitConfirmed:false,flightTicks:solution.ticks,yaw:solution.yaw,pitch:solution.pitch};
+}
 async function shoot(c, args, signal) {
   const minDistance=args.minDistance??0,retreatHealth=args.retreatHealth??0;
   if(!Number.isFinite(minDistance)||minDistance<0||minDistance>32||!Number.isFinite(retreatHealth)||retreatHealth<0||retreatHealth>20)throw new Error('shoot: minDistance 0–32 and retreatHealth 0–20.');
+  if(args.weapon==='snowball')return throwAtCrystal(c,args,signal);
   if (!['bow','crossbow'].includes(args.weapon??'bow') || !Number.isInteger(args.chargeTicks??20) || (args.chargeTicks??20)<3 || (args.chargeTicks??20)>20) throw new Error('shoot: bow/crossbow, chargeTicks 3–20.');
   if(!minDistance&&!retreatHealth)return shootAttempt(c,args,signal);
   const abort=new AbortController();let reason=null,released=false;

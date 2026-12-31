@@ -12,6 +12,7 @@ import {piglinAngerRisk} from '../packages/omconnect/src/bartering.js';
 import {clearanceCost,remainingDurability} from '../packages/omconnect/src/equipment.js';
 import {bridgeMaterials,isRouteTerrain} from '../packages/omconnect/src/movement.js';
 import {createSafeTrail,planSafeAscent} from '../packages/omconnect/src/ascent.js';
+import {planTerrainAdvance} from './terrain-advance.js';
 import {planResourcePillar,constructionSoil} from './elevated-access.js';
 import {planCanopyExit} from './canopy-exit.js';
 import {hasOpenSky} from './home-route.js';
@@ -114,6 +115,8 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
   // Gravel's ordinary drop is probabilistic; success still requires inventory observation.
   if(catalog.block('minecraft:gravel')&&catalog.item('minecraft:flint'))sourcesByItem.set('minecraft:flint',[{item:'minecraft:flint',block:'minecraft:gravel',tools:[]}]);
   const memory = new Map(), failures = new Map(), unreachable = new Map(), unreachableRoutes = new Map(), visited = [], milestones = new Set();
+  const recentLandings=new Map();
+  const retrace=position=>(recentLandings.get(key(floor(position)))??0)>clock();
   let dimension, pendingStep = null, heading = null, selected = null, o, evaluations, estimates, claim = null, trace = [], elevation=null;
   const releaseClaim = () => { if(claim){peer?.release(claim);claim=null;} };
   let state = { status: 'waiting', stage: basicStages[0], reason: "Waiting for observation.", targets: goal, completed: [], knownResources: 0, lastFailure: null };
@@ -268,7 +271,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     if (dimension !== o.dimension) {
       releaseClaim();
       failures.clear(); failedStations.clear(); craftAttempts.clear(); state.lastFailure=null;
-      memory.clear(); unreachable.clear(); unreachableRoutes.clear(); visited.length=0;
+      memory.clear(); unreachable.clear(); unreachableRoutes.clear(); recentLandings.clear(); visited.length=0;
       trail.clear(); deadEnds.clear(); pendingRetreat=null; pendingStep=null;
       heading=null; elevation=null; dimension=o.dimension;
     }
@@ -381,7 +384,8 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       && rid(getBlock(preferred.position).name) === preferred.block ? preferred.position : null;
     // A distant deposit may have a covered face. That affects harvesting
     // safety, not the direction of travel needed to reach its elevation.
-    const ascending=preferred?.position.y>p.y+2 && (!ore||gravelVein||item===rid('obsidian'));
+    const nearbyVein=vein&&preferred?.block?.endsWith('_ore')&&distance(vein,p)<=24;
+    const ascending=preferred?.position.y>p.y+2 && (!ore||gravelVein||nearbyVein||item===rid('obsidian'));
     const observedPortal=item===rid('obsidian')&&preferred?.block===rid('obsidian')&&
       getBlock(preferred.position)?.name==='obsidian';
     const destinationY = ascending||observedPortal?preferred.position.y:Math.max((client.world.minY ?? -64)+2,vein?.y ?? levels[item.replace(/^minecraft:/,'')] ?? p.y-8);
@@ -424,7 +428,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       const clear = q => response('dig',{...q,block:rid(getBlock(q).name),dropRequired:false},
         'Clear observed terrain for a supported passage.');
       if (ascending) {
-        const step=planSafeAscent({position:p,toward:preferred.position,getBlock,digCost,maxDetour:3,
+        const step=planSafeAscent({position:p,toward:preferred.position,getBlock,digCost,maxDetour:3,lookAhead:4,
           occupied:q=>(q.y===p.y && seen.has(key(q))) || deadEnd(q) || occupied(q) ||
             blocked(response('navigate',{...q,range:0,bridge:false,maxDrop:1}).action),
           canDig:(b,q)=>isRouteTerrain(b) && safeDig(q) && !unreachable.has(key(q)) && !blocked(clear(q).action)});
@@ -668,7 +672,32 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       // A distant vein is an excavation target, not a directly reachable face.
       // Finish the supported step even when new scans add ore mid-descent.
       const mining = exploration && digStaircase && client?.world && minTier >= 0;
+      const localOre=mining&&sources.find(s=>s.block.endsWith('_ore')&&safeDig(s.position)&&
+        !unreachable.has(key(s.position))&&rid(getBlock(s.position).name)===s.block);
+      if(localOre&&sourceRank(sources[0])!==0){
+        // A close seam touching a flooded pocket is not an approach
+        // target. Route to a harvestable face, even if it is farther away.
+        const start=floor(o.self.position),goal=localOre.position;
+        // A ray through a slit does not mean a player can stand in reach.
+        // Open a local supported approach before starting a global search.
+        if(Math.abs(goal.y-start.y)<=2&&distance(start,goal)<=8.5){
+          const action=planTerrainAdvance({start,goal,getBlock,occupied,vertical:true,
+            avoid:q=>retrace(q)?3:0,
+            canDig:(b,p)=>isRouteTerrain(b)&&safeDig(p)&&!unreachable.has(key(p)),
+            blocked:a=>a.skill==='navigate'&&retrace(a.args)||blocked(response(a.skill,a.args,'Check a local approach.').action)});
+          if(action){
+            const local=response(action.skill,action.args,'Reach the observed seam through a supported local passage.');
+            if(!blocked(local.action))return local;
+          }
+        }
+      }
       if(mining&&!pendingStep&&!ready.size){
+        const higher=sources.find(s=>s.block.endsWith('_ore')&&s.position.y>o.self.position.y+2&&
+          distance(o.self.position,s.position)<=24&&safeDig(s.position)&&!unreachable.has(key(s.position))&&
+          rid(getBlock(s.position).name)===s.block);
+        if(higher&&!sources.some(s=>s.block.endsWith('_ore')&&s.position.y<=o.self.position.y+2&&
+          distance(o.self.position,s.position)<distance(o.self.position,higher.position)&&
+          safeDig(s.position)&&!unreachable.has(key(s.position))))return explore(item,higher);
         // An exposed face across a solid wall is still out of reach. Let
         // the existing stair planner choose a local, supported step until
         // the ore is visible. Leave open cave paths to the normal executor.
@@ -864,6 +893,14 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     recordResult(result, action = selected) {
       if(claim&&result.outcome==='success'&&action?.skill==='dig'){peer.claim(claim,{ttlMs:6000});claim=null;}else releaseClaim();
       if (!action || result.outcome === 'cancelled') return;
+      // Two successful walks between the same cells are not mining progress.
+      // Remember the last few landings until an edit changes the geometry.
+      if(result.outcome==='success'){
+        if(action.skill==='navigate'&&finitePoint(action.args)){
+          if(recentLandings.size>=16)recentLandings.delete(recentLandings.keys().next().value);
+          recentLandings.set(key(floor(action.args)),clock()+30000);
+        }else if(['dig','place','collect'].includes(action.skill))recentLandings.clear();
+      }
       if (action.skill === 'navigate') explorationPlanner?.invalidate();
       const id = actionKey(action);
       if (proposedCraft?.id===id && ['failure','success'].includes(result.outcome) && !isTransientFailure(result.failure?.code)) {

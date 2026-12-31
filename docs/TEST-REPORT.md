@@ -1,5 +1,17 @@
 # OvermindMC test report
 
+## Arthas Stable 1.0.0
+
+**No full autonomous Survival playthrough from an empty inventory to a confirmed Ender Dragon kill has occurred.** The following observations come from separate development runs on local Java 1.21.1 servers. The builds changed during development. These results do not represent a single playthrough of the release archive.
+
+| Trial | Observed result | Limits |
+| --- | --- | --- |
+| Survival progression | Starting from empty inventories, agents gathered resources, crafted equipment, built portals and reached the Nether. One run recorded A Terrible Fortress. | Engineering sessions included restarts and changes to the plan. The route through blaze rods and Eyes of Ender remains unfinished. |
+| End combat with a bow | In one additional encounter, the server recorded one Ender Dragon kill and the Free the End advancement. The agent recorded 67 correlated hits. | Supplied equipment, prepared End entrance and a client restart. |
+| End combat with snowballs | The agent destroyed all ten crystals in one trial. | Equipment and access were supplied. The trial stopped while the dragon was alive. |
+
+Offline tests cover terrain, portal observation, night shelter, trading, aiming and evidence handling. These checks cannot prove a live victory. The [42-version connection matrix](VERSIONS.md) records beta4 testing. It was not repeated on the 1.0.0 binaries. See [campaign criteria](V1-READINESS.md).
+
 ## Arthas beta4
 
 The [beta4 measurements](ARTHAS-BETA4.md) cover navigation, experience replay, two isolated End victories and the remaining campaign requirement. [Java compatibility](VERSIONS.md) documents the two local Survival checks per release and their limits. The advisor tests use controlled responses for OpenAI, Anthropic and local service formats. Cloud-based reasoning quality and latency were not measured.

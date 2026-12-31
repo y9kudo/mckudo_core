@@ -1,6 +1,6 @@
 import {createMinecraftBrain,createEquipmentReactor,createNightReactor,createHuntingReactor,createLootReactor,planRoute,shareTeamSupplies,teamSupplyTargets} from '../../overmindmc.js';
 import {createMinecraftAgent,defineMission} from '../../overmindmc.js';
-import {createGameAdvisor,eyeFramePNG,eyeFrameMap,fullExpeditionScenario} from '../../overmindmc.js';
+import {activePortalExpeditionScenario,createGameAdvisor,eyeFramePNG,eyeFrameMap,fullExpeditionScenario} from '../../overmindmc.js';
 import {resolveJavaRoute,localJavaServerProperties,viaProxyArgs} from '../../omconnect/index.js';
 const translated={version:'1.16.5',auth:'offline' as const,host:'127.0.0.1',port:25565,viaProxy:{port:25566},finishBasicPickaxes:true};
 resolveJavaRoute(translated).wireVersion;
@@ -27,6 +27,9 @@ const client=createOMConnect();
 const expedition=createEndExpedition({client,worldId:'test',scenario:fullExpeditionScenario({compactPortal:true}),
   manageSpoil:true,recoverDrops:true,deathMemory:null,advisor});
 expedition.deathMemory()?.position;
+const survey=createEndExpedition({client,worldId:'survey',portalSurvey:true,villageSupplies:true,
+  scenario:activePortalExpeditionScenario({visitNether:true,returnHome:true})});
+survey.controller.exportMemory().survey?.portal?.y;
 expedition.controller.exportMemory().portalSites?.[0]?.axis;
 const brain=createMinecraftBrain({client,worldId:'types',equipment:true,night:{retryMs:10000},hunting:{targets:{leather:4},prepareWool:true}});
 createNightReactor().attach(brain);createHuntingReactor().attach(brain);createEquipmentReactor();createLootReactor();

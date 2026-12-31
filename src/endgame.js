@@ -1,4 +1,6 @@
 import { blockKey, planConstruction } from './construction.js';
+import {perchedDragonHead} from '../packages/omconnect/src/dragon-melee.js';
+import {traceVisibility} from '../packages/omconnect/src/visibility.js';
 const air = n => ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'].includes(n);
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -113,7 +115,8 @@ export function dragonDecision(o) {
   return { mode: 'dragon', entityId: dragon.id, reason: "Shots fired at a observed dragon in flight." };
 }
 
-export function createEndSafetyReactor({client}={}) {
+export function createEndSafetyReactor({client,clock=Date.now}={}) {
+  let roarAt=null;
   return { id: 'overmind:end-safety', apiVersion: 1, preempt: true, react(o) {
     if(o.dimension==='minecraft:the_end'&&o.self?.position&&client){
       const p=o.self.position;
@@ -122,6 +125,32 @@ export function createEndSafetyReactor({client}={}) {
         Math.abs(e.position.y-p.y)<3&&Math.hypot(e.position.x-p.x,e.position.z-p.z)<(e.metadata?.radius||3)+2);
       if(clouds.length)return {action:onPillar?{skill:'descendPillar',args:{count:1}}:
         {skill:'evade',args:{from:{...clouds[0].position},digEscape:false}},priority:1000,reason:'Move out of the observed dragon breath.'};
+      const dragon=[...client.entities.values()].find(e=>e.name==='ender_dragon'&&[5,6,7].includes(e.metadata?.phase));
+      const phase=dragon?.metadata?.phase;
+      roarAt=phase===7?(roarAt??clock()):null;
+      const head=perchedDragonHead(dragon);
+      const blade=['iron_sword','diamond_sword','netherite_sword'].some(n=>o.inventory?.['minecraft:'+n]);
+      // Stop a long approach immediately when the rotating head comes into
+      // reach. Do not wait for a cooldown, a jump or a final navigation cell.
+      if(!onPillar&&blade&&head&&!(o.inventory?.['minecraft:bow']&&o.inventory?.['minecraft:arrow'])&&
+         o.self.health>=15&&o.self.onGround!==false&&(phase===6||phase===7&&clock()-roarAt<1000)&&
+         performance.now()>=(client.nextAttackAt??0)&&!o.entities?.some(e=>e.name==='end_crystal')){
+        const eye={...p,y:p.y+1.62};
+        if(dist(eye,head)<2.95&&traceVisibility({origin:eye,target:head,getBlock:q=>client.world.blockAt(q),maxDistance:3}).visible){
+          return {action:{skill:'attackDragon',args:{entityId:dragon.id,critical:false}},priority:965,
+            reason:'Strike the head while it is within reach on the approach.'};
+        }
+      }
+      // Retreat from the projected breath point before the cloud spawns.
+      if(phase===6)return {action:null,reason:'No breath attack in progress.'};
+      if(!onPillar&&head&&Math.abs(p.y-head.y)<8){
+        if(phase===7&&clock()-roarAt<1000&&o.self.health>=16&&blade&&
+          !(o.inventory?.['minecraft:bow']&&o.inventory?.['minecraft:arrow'])&&dist({...p,y:p.y+1.62},head)<4)
+          return {action:null,reason:'The head is still within a short sword approach.'};
+        const spot={x:head.x+(head.x-dragon.position.x)*.38,y:p.y,z:head.z+(head.z-dragon.position.z)*.38};
+        if(Math.hypot(p.x-spot.x,p.z-spot.z)<7)return {action:{skill:'evade',args:{from:spot,digEscape:false}},
+          priority:980,reason:'Leave the projected breath area during the roar.'};
+      }
       // The dragon policy controls close approaches to cages. An airborne
       // tick during a jump-place is not a request to run off the pillar.
       return {action:null,reason:'No nearby breath cloud. Keep the current supported approach.'};

@@ -2,7 +2,8 @@
 // inventory is eligible. Never touch equipment, named stacks, ores or tools.
 const reserves=Object.freeze({cobblestone:144,cobbled_deepslate:64,dirt:32,
   granite:0,diorite:0,andesite:0,tuff:0,clay_ball:0,netherrack:0,moss_block:0});
-export function createMiningSpoilReactor({client,clock=Date.now,targets={}}){
+export function createMiningSpoilReactor({client,clock=Date.now,targets={},survey=false}){
+  const limits=survey?{...reserves,snowball:48}:reserves;
   let next=0;
   const idle={action:null,reason:'No excess mining spoil to set down.'};
   return {id:'overmind:spoil',apiVersion:1,react(o){
@@ -18,7 +19,7 @@ export function createMiningSpoilReactor({client,clock=Date.now,targets={}}){
     if(!inv||client.containers?.current||inv.cursor||inv.slots.slice(9,45).filter(s=>!s).length>4)
       return {action:null,reason:'Inventory has space or an interaction is in progress.'};
     const items=inv.items();
-    const choices=Object.entries(reserves).flatMap(([name,reserve])=>{
+    const choices=Object.entries(limits).flatMap(([name,reserve])=>{
       const item='minecraft:'+name,keep=Math.max(reserve,targets[item]||0);
       const stacks=items.filter(s=>s.name===name&&s.slot>=9&&s.slot<=44);
       // Do not rely on named stacks to meet the reserve. Leave the whole

@@ -152,10 +152,12 @@ test('station provisioning from an empty inventory follows logs, planks, table, 
 });
 
 test('furnace consumes confirmed raw input and fuel and withdraws authoritative output', async () => {
-  const {c,runtime,dispose}=fixture({raw_iron:3,coal:1},{station:'furnace'});
+  const {c,runtime,packets,dispose}=fixture({raw_iron:3,coal:1},{station:'furnace'});
   try {
     const result=await smelt(c,{item:'iron_ingot',count:3},signal(),runtime);
     assert.equal(result.produced,3);assert.equal(c.inventory.count('iron_ingot'),3);assert.equal(c.inventory.count('raw_iron'),0);
+    const transfers=packets.filter(p=>p.name==='window_click'&&p.p.mouseButton===1&&p.p.mode===0);
+    assert.deepEqual(transfers.map(p=>p.p.slot),[1,0,0,0]);
     assert.equal(c.containers.current,null);assert.equal(c.inventory.cursor,null);
   } finally {dispose();}
 });

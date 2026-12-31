@@ -37,12 +37,36 @@ export function planEndLanding(client,observation){
     .filter(d=>d.advance>0).sort((a,b)=>b.advance-a.advance);
   const canDig=routeCanDig(client);
   const terrain=(b,q)=>stone(b)&&canDig(b,q);
+  // The outside of the island has almost no room for dodging breath.
+  // Keep a roof over the approach while an inward, level tunnel has support.
+  if(Math.hypot(toward.x-p.x,toward.z-p.z)>58&&(ceiling||p.y<56)){
+    const d=directions[0];
+    const at=(n,dy=0)=>({x:p.x+n*d.x,y:p.y+dy,z:p.z+n*d.z});
+    if(stone(read(at(1,-1)))&&[0,1].every(dy=>isAir(read(at(1,dy)))||terrain(read(at(1,dy)),at(1,dy)))){
+      for(const dy of [1,0]){
+        const q=at(1,dy);
+        if(isAir(read(q)))continue;
+        const clear=[[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].every(([x,y,z])=>{
+          const b=read({x:q.x+x,y:q.y+y,z:q.z+z});return stone(b)||isAir(b);
+        });
+        if(!clear)return null;
+        return step({skill:'dig',args:{...q,block:'minecraft:end_stone',dropRequired:false}},
+          'Open a level passage beneath the edge of the main island.');
+      }
+      let n=1;
+      while(n<5&&stone(read(at(n+1,-1)))&&isAir(read(at(n+1)))&&isAir(read(at(n+1,1))))n++;
+      return step({skill:'navigate',args:{...at(n),bridge:false,excavate:false,range:0,sprintJump:false,maxDrop:1}},
+        'Move inland before climbing into the open.');
+    }
+  }
   const ascend=()=>{
     const plan=planSafeAscent({position:p,toward,getBlock:read,canDig:terrain,maxDetour:2});
     return plan?step(plan.action,'Climb toward open ground through verified End stone.'):null;
   };
   const wall=directions.some(d=>d.advance>=8&&[0,1].some(dy=>stone(read({x:p.x+d.x,y:p.y+dy,z:p.z+d.z}))));
-  if(ceiling||wall)return ascend();
+  const cliff=[[1,0],[-1,0],[0,1],[0,-1]].map(([x,z])=>read({x:p.x+x,y:p.y,z:p.z+z}));
+  const corner=cliff.some(b=>b?.name==='obsidian')&&cliff.filter(b=>isFullBlock(b)).length>=2;
+  if(ceiling||wall||corner)return ascend();
   if(stone(support))return null;
   const stock=bridgeMaterials(client.registry,client.inventory.items(),{
     blockAtState:id=>client.world.Block.fromStateId(id,0),reserve:client.options?.bridgeReserve??0,

@@ -57,7 +57,7 @@ export function assessExpeditionRelease(report, scenario) {
   return {
     status: blockers.length ? (report.status === 'running' ? 'in-progress' : 'blocked') : 'needs-review',
     checks, blockers, releaseEligible: false,
-    reviewRequired: 'Review the complete journal, inventory provenance, server corrections and independent checks before a stable release.',
+    reviewRequired: 'Review the complete journal, inventory provenance, server corrections and independent checks before confirming a complete Survival campaign.',
     deaths: report.totalDeaths ?? report.deaths?.length ?? 0,
     otherPlayersObserved: report.playersObserved?.length ?? 0
   };

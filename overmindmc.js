@@ -41,7 +41,7 @@ export { createHuntingReactor } from './src/hunting.js';
 export { startDashboard } from './src/dashboard.js';
 export {startExpeditionMonitor} from './src/expedition-monitor.js';
 export {assessFall} from './packages/omconnect/src/fall.js';
-export {createEndExpedition,endExpeditionScenario,netherVisitScenario,dragonExpeditionScenario,fullExpeditionScenario} from './src/expedition.js';
+export {createEndExpedition,endExpeditionScenario,netherVisitScenario,dragonExpeditionScenario,fullExpeditionScenario,activePortalExpeditionScenario} from './src/expedition.js';
 export {createNetherReactor,netherCapabilities,NETHER_TRACKED_BLOCKS} from './src/nether.js';
 export {createDragonPolicy} from './src/dragon-brain.js';
 export {createNeuralNavigator,attachNeuralNavigation} from './src/neural-navigation.js';

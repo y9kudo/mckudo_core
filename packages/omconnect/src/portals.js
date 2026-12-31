@@ -85,6 +85,19 @@ function netherApproach(c,cell){
 }
 
 /** Only the short final approach enters portal cells. The regular route planner keeps avoiding them. */
+/** Only commit to a vertical entry over the center of a live, unobstructed
+ * three-by-three portal. The player steps off a full adjacent roof block. */
+export function endPortalDrop(start,center,getBlock){
+  const p={x:Math.floor(start.x),y:Math.floor(start.y+.01),z:Math.floor(start.z)};
+  if(!point(center)||!point(p)||p.y-center.y<2||p.y-center.y>12||Math.abs(start.y-p.y)>.05||
+    Math.abs(p.x-center.x)+Math.abs(p.z-center.z)!==1||!isFullBlock(getBlock({...p,y:p.y-1})))return false;
+  for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++){
+    if(getBlock({x:center.x+x,y:center.y,z:center.z+z})?.name!=='end_portal')return false;
+  }
+  for(let y=center.y+1;y<=p.y+1;y++)if(!isAir(getBlock({...center,y})))return false;
+  return isAir(getBlock(p))&&isAir(getBlock({...p,y:p.y+1}));
+}
+
 export async function enterPortal(c,args,signal,runtime) {
   const expected=args.dimension;
   if(!point(args)||!['minecraft:overworld','minecraft:the_nether','minecraft:the_end'].includes(expected)||expected===c.state.dimension)throw new Error("enterPortal: The position of the active portal and other measurement.");
@@ -95,12 +108,14 @@ export async function enterPortal(c,args,signal,runtime) {
   const route=portal==='nether_portal'?netherApproach(c,args):null;
   if(route)args={...args,...route.entry};
   const pad=route?.pad??args;
-  await runtime.run(c,{skill:'navigate',args:{x:pad.x,y:pad.y,z:pad.z,range:route?0:1,bridge:false,sprint:false,sprintJump:false}},signal);
+  const drop=expected==='minecraft:the_end'&&c.state.onGround&&endPortalDrop(c.state.position,args,p=>c.world.blockAt(p));
+  if(!drop)await runtime.run(c,{skill:'navigate',args:{x:pad.x,y:pad.y,z:pad.z,range:route?0:1,bridge:false,sprint:false,sprintJump:false}},signal);
   const start={...c.state.position},target=center(args),from=c.state.dimension;
   const rise=Boolean(route&&Math.abs(start.y+1-args.y)<.1);
-  if(Math.hypot(start.x-target.x,start.z-target.z)>2.5||(!rise&&start.y<args.y-.1)||start.y>args.y+1.1)throw new Error("Need a close support next to the portal.");
+  if(Math.hypot(start.x-target.x,start.z-target.z)>2.5||(!rise&&start.y<args.y-.1)||!drop&&start.y>args.y+1.1)throw new Error("Need a close support next to the portal.");
   const clear=()=>{
     if(c.world.blockAt(args)?.name!==portal)return false;
+    if(drop)return endPortalDrop(start,args,p=>c.world.blockAt(p));
     const d=Math.hypot(target.x-start.x,target.z-start.z),steps=Math.max(1,Math.ceil(d/.15));
     for(let i=0;i<=steps;i++){
       const p={x:Math.floor(start.x+(target.x-start.x)*i/steps),y:Math.floor(start.y+.01),z:Math.floor(start.z+(target.z-start.z)*i/steps)};

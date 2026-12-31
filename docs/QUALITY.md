@@ -23,8 +23,10 @@ Keep worlds, credentials, texture archives, player traces, training checkpoints 
 
 Before sharing a bug report, describe the exact version, objective, expected result and minimal observed failure. Share a small sanitized reproducer rather than an entire world or player journal.
 
-## Arthas acceptance
+## Stable releases and campaign verification
 
-Stable Arthas requires an empty-inventory Survival campaign ending with server evidence of an Ender Dragon defeat and the agent's own correlated damage. Item grants, teleports, diagnostic restarts, deaths and other assistance must be disclosed during review. A prepared End fight or a simulated campaign is insufficient.
+Starting with Arthas 1.0.0, Stable identifies the SDK and client release channel. Publish from main after the package and CI checks pass. Release notes must disclose the status of the autonomous Survival campaign. At 1.0.0 the complete run remains unfinished.
 
-Engineering runs can continue across fixes, but the final acceptance should evaluate a fixed build. Preserve evidence locally for review; the public release description should summarize scope and known limitations without publishing personal journals. The release name and status change only after acceptance and package/CI checks pass.
+A complete campaign requires a single autonomous Survival run on a fixed build from empty inventory and equipment through the Overworld, Nether and End. Verify the dragon death on the server and correlate it with the agent's damage. Record deaths and recovery. Disclose item grants, teleports, diagnostic restarts and other assistance. Assisted runs, prepared fights and simulations cannot establish a complete autonomous run.
+
+Keep the evidence local for review. Summarize the scope and limitations publicly without publishing personal journals. See the [campaign criteria](V1-READINESS.md).

@@ -1,1 +1,1 @@
-export const OVERMIND = Object.freeze({ name: 'OvermindMC', id: 'overmindmc', version: '1.0.0-Arthas-beta4', versionName: 'Version Arthas', displayVersion: 'v1.0.0Arthas-beta4', author: 'y9kudo', protocolVersion: 1 });
+export const OVERMIND = Object.freeze({ name: 'OvermindMC', id: 'overmindmc', version: '1.0.0', versionName: 'Version Arthas', displayVersion: 'v1.0.0 Arthas Stable', author: 'y9kudo', protocolVersion: 1 });

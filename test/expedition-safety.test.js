@@ -201,3 +201,19 @@ test('mining spoil decisions preserve reserves, named blocks and expedition targ
   assert.equal(decide(),null);
   assert.equal(decide({'minecraft:diamond':1}),null);
 });
+
+test('survey sorting only sets down a whole stack of snowballs above the requested reserve',()=>{
+  const client=createOMConnect();
+  client.state.onGround=true;
+  for(let slot=9;slot<45;slot++){
+    const name=slot<13?'snowball':'diamond';
+    client.inventory.slots[slot]={name,item:'minecraft:'+name,count:16,slot,raw:{components:[]}};
+  }
+  const o={dimension:'minecraft:overworld',self:{health:20}};
+  const decide=(survey,amount=0)=>createMiningSpoilReactor({client,survey,targets:{'minecraft:snowball':amount}}).react(o).action;
+  assert.equal(decide(false),null);
+  assert.equal(decide(true,49),null);
+  assert.deepEqual(decide(true).args,{item:'minecraft:snowball',count:16,spoilSlot:9,keep:48});
+  client.inventory.slots[9]=null;
+  assert.equal(decide(true),null);
+});

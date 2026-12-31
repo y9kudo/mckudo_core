@@ -1,4 +1,4 @@
-const safeFood=['cooked_beef','cooked_porkchop','cooked_mutton','cooked_salmon','cooked_chicken','bread','baked_potato','cooked_cod','apple','carrot','golden_carrot','beef','porkchop','mutton','golden_apple','enchanted_golden_apple'];
+const safeFood=['cooked_beef','cooked_porkchop','cooked_mutton','cooked_salmon','cooked_chicken','bread','baked_potato','cooked_cod','cooked_rabbit','apple','carrot','golden_carrot','beef','porkchop','mutton','rabbit','cod','salmon','sweet_berries','melon_slice','golden_apple','enchanted_golden_apple'];
 /** Food policy for native skills. Hunting excludes players, named and juvenile animals. */
 export function createNeedsReactor({foodThreshold=16,allowHunting=true,client,clock=Date.now}={}){
   if(!Number.isInteger(foodThreshold)||foodThreshold<1||foodThreshold>20||typeof allowHunting!=='boolean')throw new Error("Uncorrect Feeding.");
@@ -13,7 +13,9 @@ export function createNeedsReactor({foodThreshold=16,allowHunting=true,client,cl
     const action=(skill,args,reason,priority=60)=>({priority,action:{skill,args},reason});
     if(food)return action('eat',{item:food},"Re-establish sufficiency.",900);
     if(inv['minecraft:wheat']>=3)return action('craft',{item:'minecraft:bread',count:1},'Turn harvested wheat into bread.',900);
-    if(o.self.health<=6&&inv['minecraft:rotten_flesh']>0)return action('eat',{item:'rotten_flesh'},"Emergency recovery of critical health needs.",900);
+    if(inv['minecraft:rotten_flesh']>0&&(o.self.health<=6||o.self.health<=14&&o.self.food<18||o.self.food<=3)&&
+       !['chicken','potato'].some(n=>inv['minecraft:'+n]>0&&inv['minecraft:furnace']>0))
+      return action('eat',{item:'rotten_flesh'},'Use emergency food when regeneration would otherwise stop.',900);
     const raw=['chicken','rabbit','cod','salmon','potato'].find(n=>inv['minecraft:'+n]>0),fuel=['coal','charcoal',...Object.keys(inv).filter(n=>n.endsWith('_planks')).map(n=>n.replace(/^minecraft:/,''))].find(n=>inv['minecraft:'+n]>0);
     if(raw&&fuel&&(inv['minecraft:furnace']||(o.world?.sampledBlocks||[]).some(b=>b.name==='minecraft:furnace')))return action('smelt',{item:raw==='potato'?'baked_potato':'cooked_'+raw,count:1,input:raw,fuel,gather:false},"Prepare Food.");
     if((o.drops||[]).some(d=>safeFood.some(f=>d.item==='minecraft:'+f)))return {action:null,reason:"First, pick up the observed food."};

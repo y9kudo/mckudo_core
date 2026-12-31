@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0 · Arthas Stable
+
+**The full autonomous Survival campaign from an empty inventory remains incomplete.** Development runs reached the Nether, and separate prepared End encounters confirmed dragon kills.
+
+- Improved travel over ledges, soul sand and uneven terrain. Added short detours around creepers and follow-up planning after failed approaches.
+- Added an optional active-portal survey, local night shelters, villager supplies, mixed food reserves and bucket filling. The standard expedition still follows the Nether and Eye of Ender route.
+- Improved End landing, recovery of arrows, crystal targeting, melee timing and evasion during the dragon's breath attack.
+- Separated the Stable software release from the campaign milestone. The evidence requirements for a full Survival run remain in place.
+
+[Release notes](docs/releases/1.0.0.md) · [Expedition guide](docs/FULL-EXPEDITION.md) · [Campaign criteria](docs/V1-READINESS.md)
+
 ## 1.0.0-Arthas-beta4 · Vision, navigation and learning
 
 - Added first-person color, depth, labels and hazard observations in the SDK and dashboard.

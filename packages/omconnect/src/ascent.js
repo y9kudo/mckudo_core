@@ -33,7 +33,7 @@ export function createSafeTrail(getBlock) {
 
 /** Return one action. A flat bypass must lead to an observed climb within the search budget. */
 export function planSafeAscent({position,toward,getBlock,canDig=()=>false,canPlace=()=>false,
-  buildingBlock,occupied=()=>false,maxDetour=0,digCost=()=>1}) {
+  buildingBlock,occupied=()=>false,maxDetour=0,digCost=()=>1,lookAhead=1}) {
   const start = Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(position[k])]));
   if (toward.y<=start.y || !standing(start,getBlock)) return null;
   const safeDig = q => {
@@ -59,6 +59,36 @@ export function planSafeAscent({position,toward,getBlock,canDig=()=>false,canPla
     return {action,destination:next,cost};
   }
 
+  // Check a few more steps beneath a wide aquifer. The nearest uphill move
+  // can lead into a one-block pocket with water on every side. Only the
+  // first action is issued and any changes are rechecked after it completes.
+  const height=Math.min(5,Math.floor(lookAhead),toward.y-start.y);
+  if(height>=2){
+    const visited=new Set([key(start)]);
+    let frontier=[{p:start,cost:0,first:null,path:[start]}];
+    for(let n=0;n<height+16&&frontier.length&&visited.size<1200;n++){
+      const next=new Map(),finish=[];
+      for(const entry of frontier){
+        for(const side of sides(entry.p))for(const rise of [1,0]){
+          const pos=above(side,rise),id=key(pos);
+          if(visited.has(id)||entry.path.some(q=>q.x===pos.x&&q.z===pos.z))continue;
+          const part=step(entry.p,pos,rise);
+          if(!part)continue;
+          const cost=entry.cost+part.cost;
+          if(next.get(id)?.cost<=cost)continue;
+          const candidate={p:pos,cost,first:entry.first??part,path:[...entry.path,pos]};
+          next.set(id,candidate);
+          if(pos.y>=start.y+height)finish.push(candidate);
+        }
+      }
+      if(finish.length){
+        const {first}=finish.sort((a,b)=>a.cost-b.cost||distance(a.p)-distance(b.p))[0];
+        return {action:first.action,destination:first.destination,reason:'Follow a supported ascent with verified headroom beyond the first step.'};
+      }
+      for(const id of next.keys())visited.add(id);
+      frontier=[...next.values()];
+    }
+  }
   // Search by number of lateral moves, then by clearance work and goal distance.
   // Never plan to stand on a block removed by the proposed bypass.
   let frontier=[{p:start,first:null,cost:0,path:[key(start)]}];

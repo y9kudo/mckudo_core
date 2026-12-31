@@ -19,9 +19,35 @@ npm.cmd run expedition:full
 
 `examples/expedition.js` is an application example, not a second implementation of the agent's intelligence. It requires an empty inventory/equipment and rejects Creative mode. Decisions and crafting dependencies live in the libraries. Press Ctrl+C to stop it. This minimal example does not restore scenario memory or respawn after death; applications can implement recovery using the controller's `exportMemory()` and `checkpoint` option.
 
+## Optional survey for an already active End portal
+
+The standard example uses the Nether and Eyes of Ender. The optional survey searches loaded terrain for an already active 3 by 3 End portal. It has no seed or destination coordinates and cannot activate an incomplete frame. Most worlds will not have a suitable portal along the route. The survey may never finish.
+
+Inspect both variants offline from the SDK checkout.
+
+```sh
+node examples/expedition.js --active-portal --check
+node examples/expedition.js --active-portal --visit-nether --check
+```
+
+The first variant omits the Nether. The second adds a compact Nether portal, a visit to gather eight netherrack and two quartz, and a return to the Overworld before searching. Both variants end at the dragon objective. In an application, pass the same scenario and options to the controller on each resume.
+
+```js
+import {activePortalExpeditionScenario, createEndExpedition} from 'overmindmc'
+
+const scenario = activePortalExpeditionScenario({visitNether: true, returnHome: false})
+const expedition = createEndExpedition({
+  client, worldId, scenario, portalSurvey: true, villageSupplies: true
+})
+```
+
+With `portalSurvey: true`, the controller enables `villageSupplies` by default. This can collect food, prepare ammunition, place temporary shelter or a work block and spend supplies on observed fletcher offers. Set `villageSupplies: false` to opt out. Use an account and world where these actions are permitted.
+
+The separate `--local-world` switch is for a dedicated, fresh loopback world. It disables the client's automatic structure protection, permits spending the last durability point of basic pickaxes, enables village supplies and allows dropping surplus mining material. During a survey, extra snowballs above the reserve can also be dropped. Save the world first. Removing `--check` starts live play.
+
 ## What counts as a finish
 
-The example requests a round trip through the End. Library callers that omit `returnHome` retain the original dragon-only objective and checkpoint format. A checkpoint belongs to its exact scenario definition.
+The standard example requests a round trip through the End. Library callers that omit `returnHome` retain the original dragon-only objective and checkpoint format. A checkpoint belongs to its exact scenario definition. A two-dimension survey cannot verify the [three-dimension campaign](V1-READINESS.md).
 
 1. Connect as a fresh player in Survival in the Overworld. The example records the initial inventory and equipment.
 2. Complete each stage through observations. Seeing an active portal or sending an action does not complete dimension travel.

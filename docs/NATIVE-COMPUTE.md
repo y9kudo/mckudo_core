@@ -91,4 +91,4 @@ Node's [Node-API](https://nodejs.org/api/n-api.html) provides a C API for native
 
 A Python backend should be a bounded local worker, not a Python process launched for each physics tick. Model changes should be versioned and validated before use. The default JavaScript implementation must remain available when Python, native binaries or a GPU are absent.
 
-Optional Python training workers and a wider C migration remain future work. Online risk networks and DQN/PPO/SAC training currently run in JavaScript. Stable Arthas 1.0.0 still requires a reviewed autonomous Dragon victory.
+Optional Python training workers and a wider C migration remain future work. Online risk networks and DQN/PPO/SAC training currently run in JavaScript. The [full Survival campaign](V1-READINESS.md) remains unverified.

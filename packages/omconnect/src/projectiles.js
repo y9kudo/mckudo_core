@@ -3,6 +3,8 @@ const axes = ['x', 'y', 'z'];
 const point = p => p && axes.every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const length = p => Math.hypot(p.x, p.y, p.z);
 export function projectileProfile(weapon = 'bow', chargeTicks = 20) {
+  if(weapon==='snowball'&&Number.isInteger(chargeTicks)&&chargeTicks>=3&&chargeTicks<=100)
+    return {weapon,speed:1.5,gravity:.03,drag:.99,waterDrag:.8};
   if (!['bow', 'crossbow', 'trident'].includes(weapon) || !Number.isInteger(chargeTicks) || chargeTicks < 3 || chargeTicks > 100) throw new Error("The shell: bow/crossbow/trident and chargeTicks 3–100.");
   const pull = Math.min(1, ((chargeTicks / 20) ** 2 + chargeTicks / 10) / 3);
   return { weapon, speed: weapon === 'bow' ? 3 * pull : weapon === 'crossbow' ? 3.15 : 2.5, gravity: .05, drag: .99, waterDrag: weapon === 'trident' ? .99 : .6 };

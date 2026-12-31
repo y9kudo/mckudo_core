@@ -1,5 +1,11 @@
 # OMConnect changelog
 
+## 1.0.0 · Arthas Stable
+
+- Improved ascent, portal entry checks, close-range evasion and projectile handling.
+- Added interactions with visible water sources and villager offers as well as a local bed preparation option.
+- The full autonomous Survival campaign from an empty inventory remains incomplete. Isolated End encounters used prepared equipment and access.
+
 ## 1.0.0-Arthas-beta4 · Java routes and movement
 
 - Added explicit local ViaProxy routes and tested basic actions and crafting on 42 Java releases from 1.16 to 26.4.1.

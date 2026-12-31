@@ -25,6 +25,19 @@ test('a short obstructed ore approach opens the wall and checks the ore again',(
   blocks.delete('0,65,2');
   assert.equal(observe().args.block,'minecraft:iron_ore');
 });
+test('an ore directly touching water must not lure the miner into a repeated approach',()=>{
+  const blocks=new Map([['0,64,3','iron_ore'],['0,65,3','water'],['5,64,0','iron_ore']]);
+  const client={registry,world:{blockAt(p){
+    const value=blocks.get([p.x,p.y,p.z].join(','))??(p.y<64||p.x>=2||p.z>=2?'stone':'air');
+    return {...registry.blocksByName[value],position:p};
+  }}};
+  const reactor=createSurvivalReactor({client,catalog,targets:{'minecraft:raw_iron':1}});
+  const sampledBlocks=[{x:0,y:64,z:3},{x:5,y:64,z:0}].map(position=>({name:'minecraft:iron_ore',position}));
+  const result=reactor.react({dimension:'minecraft:overworld',inventory:{'minecraft:stone_pickaxe':1},
+    self:{health:20,food:20,position:{x:.5,y:64,z:.5}},world:{sampledBlocks}});
+  assert.ok(result.action?.args.x>0,result.reason);
+  assert.equal(result.action.args.z,0);
+});
 test('a changed approach revives an ore target even with shared failure memory enabled',()=>{
   const {observe,blocks,reactor}=mine({wall:'air',exploration:false});
   const first=observe();
@@ -49,6 +62,12 @@ function shaft(ores, open) {
   return ()=>reactor.react({dimension:'minecraft:overworld',inventory:{'minecraft:iron_pickaxe':1},
     self:{health:20,food:20,position:{x:.5,y:-5,z:.5}},world:{sampledBlocks}}).action;
 }
+test('a local seam above the miner starts a staircase up instead of a level tunnel below it',()=>{
+  const open=new Set(['0,-5,0','0,-4,0']);
+  const a=shaft(new Set(['7,4,0']),open)();
+  assert.equal(a.skill,'dig');
+  assert.deepEqual([a.args.x,a.args.y,a.args.z],[0,-3,0]);
+});
 test('a remote exposed face cannot steal a local descent when a second vein is buried',()=>{
   const ores=new Set(['3,-15,-6','16,-5,0']);
   const open=new Set(['0,-5,0','0,-4,0','3,-14,-6']);

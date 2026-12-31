@@ -2,15 +2,15 @@
 
 ### Build Minecraft agents with visual programs or JavaScript.
 
-**Version Arthas · `1.0.0-Arthas-beta4` · Minecraft Java agent platform · Created by y9kudo · MIT**
+**Arthas Stable · `1.0.0` · Minecraft Java agent platform · Created by y9kudo · MIT**
 
 [Quick start](#start-with-the-web-dashboard) · [Program builder](docs/PROGRAMS.md) · [API](docs/API.md) · [Planning](docs/PLANNING.md) · [Quality](docs/QUALITY.md) · [Contribute](CONTRIBUTING.md)
 
 OvermindMC is an **Open Source SDK** for building Minecraft Java Edition agents with JavaScript or TypeScript. Give an agent a resource goal, a sequence of tasks or a conditional program. The kernel plans prerequisites, reads the connected world and asks its client to execute actions. You can build programs in the local web dashboard or write JavaScript using the same public API.
 
-**Arthas beta4** adds a first-person color and depth view, optional OpenAI and Claude planning, route lookahead, and replay that retains rare mistakes. The core can run locally without a model or an API key. [Eyes and planning](docs/AGENT-EYES.md) · [Release notes](docs/releases/1.0.0-Arthas-beta4.md) · [Changelog](CHANGELOG.md).
+**Arthas 1.0.0** improves travel over uneven ground, overnight shelter, supply planning and End combat. Agents can use first-person color and depth, route lookahead and experience replay. OpenAI and Claude planning are optional. The SDK runs locally without API keys. [Eyes and planning](docs/AGENT-EYES.md) · [Release notes](docs/releases/1.0.0.md) · [Changelog](CHANGELOG.md).
 
-This is a version 1 prerelease. The Stable Arthas milestone requires a complete, documented Survival run from an empty inventory to a confirmed dragon victory. [Readiness criteria](docs/V1-READINESS.md).
+> **Survival campaign still incomplete.** Arthas has yet to defeat the Ender Dragon in a single autonomous Survival run starting with an empty inventory. Development runs reached the Nether. Separate End tests used supplied equipment and a prepared entrance. Stable refers to the SDK release. [What the tests establish](docs/V1-READINESS.md).
 
 **Start small:** ask for `#logs`, then a stone pickaxe and a furnace. Inspect what the agent observes, how it chooses actions and which outcomes the server confirms. Build a larger program from those same blocks.
 
@@ -92,7 +92,7 @@ Switch to **JSON** to edit the same program directly. **JavaScript** shows an ap
 
 ## Use the library in JavaScript
 
-Build an installation archive from this checkout with `npm.cmd pack --ignore-scripts`. Install the resulting `overmindmc-1.0.0-Arthas-beta4.tgz` into your application with `npm.cmd install <path-to-archive>`. Add `"type": "module"` to that application's `package.json`.
+Download `overmindmc-1.0.0.tgz` from [GitHub Releases](https://github.com/y9kudo/mckudo_core/releases/tag/v1.0.0) or build it from this checkout with `npm.cmd pack --ignore-scripts`. Install it into your application with `npm.cmd install <path-to-archive>`. Add `"type": "module"` to that application's `package.json`.
 
 ```js
 import { createMinecraftAgent } from 'overmindmc';

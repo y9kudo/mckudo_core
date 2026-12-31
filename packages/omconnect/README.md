@@ -1,6 +1,8 @@
 # OMConnect
 
-**Independent Minecraft Java client · Version Arthas · `1.0.0-Arthas-beta4` · Created by y9kudo · MIT.**
+**Independent Minecraft Java client · Arthas Stable · `1.0.0` · Created by y9kudo · MIT.**
+
+The full autonomous Survival campaign from an empty inventory remains incomplete. See the [SDK test report](https://github.com/y9kudo/mckudo_core/blob/v1.0.0/docs/TEST-REPORT.md) for the limits of the gameplay results.
 
 Ground navigation uses `movementStyle: 'natural'` by default. Choose `'classic'` for the previous steering behavior. Build its independent installation archive with `npm.cmd pack --ignore-scripts` from this directory. Existing client APIs remain available; the new navigation APIs are additive.
 
@@ -10,10 +12,10 @@ OMVectorize supplies ground routes, swimming, body clearance and elytra trajecto
 
 ## Install a local build
 
-Use Node.js 24. Build `omconnect-1.0.0-Arthas-beta4.tgz`, copy it to your application's folder and run:
+Use Node.js 24. Build `omconnect-1.0.0.tgz`, copy it to your application's folder and run:
 
 ```powershell
-npm.cmd install .\omconnect-1.0.0-Arthas-beta4.tgz
+npm.cmd install .\omconnect-1.0.0.tgz
 ```
 
 Installation resolves dependencies through npm. Publication of this development build is separate from building the archive; the package is not published to the npm registry.

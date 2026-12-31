@@ -1,6 +1,6 @@
-# OvermindMC API · Arthas beta4
+# OvermindMC API · Arthas Stable 1.0.0
 
-For the version 1 preview, see [eye frames, provider setup and goal planning](AGENT-EYES.md), [Java connection routes](VERSIONS.md) and [navigation, learning and expedition controls](ARTHAS-BETA4.md).
+For version 1.0.0, see [expedition profiles](FULL-EXPEDITION.md), [eye frames, provider setup and goal planning](AGENT-EYES.md), [Java connection routes](VERSIONS.md) and [navigation, learning and expedition controls](ARTHAS-BETA4.md).
 
 Public entry point: `overmindmc`. Main exports include `createCore`, `OvermindCore`, `OvermindRuntime`, `definePlugin`, `validateConfig`, `ConfigError`, `matches` and `OVERMIND`. See [Navigation V2](NAVIGATION-V2.md) for spatial planning, [World Intelligence V2](WORLD-INTELLIGENCE-V2.md) for the atlas/exploration and [Cognitive V2](COGNITIVE-V2.md) for decisions, plan repair and controlled evaluation. [Task Orchestration V2](TASK-ORCHESTRATION-V2.md) describes dependency queues, durable action hooks, memory recovery and lifecycle controls. [Perception V2](PERCEPTION-V2.md) covers change evidence, entity budgets and combat diagnostics.
 

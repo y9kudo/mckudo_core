@@ -13,6 +13,10 @@ import {createCampaignJournal} from './campaign-journal.js';
 import {createNetherReactor,NETHER_TRACKED_BLOCKS} from './nether.js';
 import {createNavigationGoal} from './navigation-goal.js';
 import {hasOpenSky} from './home-route.js';
+import {createPortalSurvey} from './portal-survey.js';
+import {createFletcherSupply} from './fletcher-supplies.js';
+import {createNightCamp} from './night-camp.js';
+import {createTravelSupplies} from './travel-supplies.js';
 
 /** A reusable objective; the launcher only connects, records evidence and enforces a deadline. */
 export function endExpeditionScenario(){
@@ -76,6 +80,40 @@ export function fullExpeditionScenario({returnHome=false,compactPortal=false}={}
   return scenario;
 }
 
+/** Alternative fresh-spawn journey for a world that may contain an active
+ * End portal. No seed, coordinates or server commands are part of the route.
+ * Keep the ordinary Nether and Eye route as a separate objective. */
+export function activePortalExpeditionScenario({returnHome=false,visitNether=false}={}){
+  if(typeof returnHome!=='boolean')throw new TypeError('returnHome must be boolean.');
+  if(typeof visitNether!=='boolean')throw new TypeError('visitNether must be boolean.');
+  const base=fullExpeditionScenario({returnHome});
+  const gear=base.steps.filter(s=>['stone-tools','early-shield','iron-equipment'].includes(s.id));
+  gear[0].targets['#logs']=visitNether?22:16;
+  const nether=visitNether?[
+    {id:'nether-equipment',type:'resources',targets:{'minecraft:golden_boots':1,'minecraft:flint_and_steel':1,
+      'minecraft:stone_pickaxe':2,'minecraft:diamond_pickaxe':1}},
+    {id:'portal-materials',type:'resources',targets:{'minecraft:obsidian':10,'minecraft:cobblestone':48,
+      'minecraft:flint_and_steel':1}},
+    {id:'build-nether-portal',type:'netherPortal',compact:true},
+    {id:'enter-nether',type:'travel',dimension:'minecraft:the_nether'},
+    {id:'nether-expedition',type:'netherResources',targets:{'minecraft:netherrack':8,'minecraft:quartz':2},exploreDistance:8},
+    {id:'return-overworld',type:'travel',dimension:'minecraft:overworld'}
+  ]:[];
+  const route=base.steps.filter(s=>['stronghold','endPortal','dragon'].includes(s.type)||
+    s.type==='travel'&&['enter-end','exit-end'].includes(s.id));
+  route.find(s=>s.type==='endPortal').id='verify-end-portal';
+  return {schemaVersion:1,name:'Arthas Survival expedition via a naturally active portal',steps:[
+    ...gear,
+    {id:'travel-armor',type:'resources',targets:{'minecraft:iron_helmet':1,'minecraft:iron_leggings':1,
+      ...(visitNether?{}:{'minecraft:iron_boots':1})}},
+    ...nether,
+    {id:'travel-kit',type:'resources',targets:{'minecraft:iron_pickaxe':1,'minecraft:iron_sword':1,
+      'minecraft:shield':1,'minecraft:crafting_table':1,'minecraft:cobblestone':144,'#logs':10,
+      'minecraft:stone_pickaxe':2,'minecraft:stone_shovel':1,'minecraft:furnace':1,'minecraft:bucket':1}},
+    ...route
+  ]};
+}
+
 /** Bounded excavation near a measured stronghold area, with no hidden coordinates. */
 function strongholdSearch(client){
   const visited=new Set();let pending=null;
@@ -100,15 +138,17 @@ function strongholdSearch(client){
   };
 }
 
-export function createEndExpedition({client,worldId,advisor,manageSpoil=false,recoverDrops=false,deathMemory,scenario=endExpeditionScenario(),config={},cognitionMemory,neuralMemory,checkpoint,clock=Date.now}={}){
+export function createEndExpedition({client,worldId,advisor,manageSpoil=false,recoverDrops=false,portalSurvey=false,villageSupplies=portalSurvey,deathMemory,scenario=portalSurvey?activePortalExpeditionScenario():endExpeditionScenario(),config={},cognitionMemory,neuralMemory,checkpoint,clock=Date.now}={}){
   if(!client?.registry)throw new Error("Expedition needs a client OMConnect.");
   if(typeof manageSpoil!=='boolean')throw new TypeError('manageSpoil must be boolean.');
+  if(typeof portalSurvey!=='boolean')throw new TypeError('portalSurvey must be boolean.');
+  if(typeof villageSupplies!=='boolean')throw new TypeError('villageSupplies must be boolean.');
   const reserves={};
   for(const step of scenario.steps)for(const [name,count] of Object.entries(step.targets??{}))reserves[name]=Math.max(reserves[name]||0,count);
   if(typeof recoverDrops!=='boolean')throw new TypeError('recoverDrops must be a boolean.');
   const recovery=recoverDrops?createDeathRecovery({client,clock,memory:deathMemory}):null;
-  const spoil=manageSpoil?createMiningSpoilReactor({client,clock,targets:reserves}):null;
-  const catalog=catalogFromMinecraftData(client.registry,{recipeBook:client.recipeBook}),failures=new Map(),dragonCombat=createDragonPolicy({client});
+  const spoil=manageSpoil?createMiningSpoilReactor({client,clock,targets:reserves,survey:portalSurvey}):null;
+  const catalog=catalogFromMinecraftData(client.registry,{recipeBook:client.recipeBook}),failures=new Map(),dragonCombat=createDragonPolicy({client,preferRange:true});
   const explorer=createExplorationPlanner({world:client.world,onReady:()=>client.emit('planningReady')});
   let brain;
   const roundTrip=scenario.steps.at(-2)?.type==='dragon' && scenario.steps.at(-1)?.type==='travel' && scenario.steps.at(-1).dimension==='minecraft:overworld';
@@ -121,11 +161,16 @@ export function createEndExpedition({client,worldId,advisor,manageSpoil=false,re
   const controller=createScenario({scenario,catalog,getBlock:p=>client.world.blockAt(p),strongholdSearch:strongholdSearch(client),explorationPlanner:explorer,memory:checkpoint,isOutdoor:position=>hasOpenSky({position,getBlock:p=>client.world.blockAt(p),maxY:client.world.minY+client.world.height}),
     navigationFactory:step=>createNavigationGoal({client,position:step.position,range:step.range,bridge:step.bridge,excavate:step.excavate,catalog,clock,resourceFactory:resources}),
     netherFactory:(step,memory)=>createNetherReactor({client,catalog,targets:step.targets,exploreDistance:step.exploreDistance,explorationPlanner:explorer,memory,clock,resourceFactory:resources}),
+    village:villageSupplies?createFletcherSupply({client,clock,resourceFactory:resources}):null,
+    travelSupplies:villageSupplies?createTravelSupplies({client,clock,resourceFactory:resources}):null,
+    portalSurvey:portalSurvey?createPortalSurvey({client,clock,memory:checkpoint?.survey,resourceFactory:resources}):null,
     resourceFactory:resources,dragonCombat});
   controller.reactor.failureScope='action';controller.reactor.managesRetries=true;
   const failureKey=(dimension,action)=>JSON.stringify([dimension,action]);
   const react=controller.reactor.react;
   const managedStages=new Set(scenario.steps.filter(s=>s.type==='resources').map(s=>s.id));
+  const journeys=new Set(scenario.steps.filter(s=>s.type==='stronghold'||s.type==='resources'&&s.targets['minecraft:arrow']).map(s=>s.id));
+  const camp=villageSupplies?createNightCamp({client,clock,travelling:()=>journeys.has(controller.snapshot().current)}):null;
   controller.reactor.react=o=>{
     const decision=react(o), stage=controller.snapshot();
     journal.observe({scenario:stage,self:{...o.self,dimension:o.dimension,onGround:o.self.onGround??client.state.onGround},inventory:o.inventory,endgame:o.endgame});
@@ -135,9 +180,10 @@ export function createEndExpedition({client,worldId,advisor,manageSpoil=false,re
     const failed=failures.get(failureKey(o.dimension,decision.action));
     return failed&&failed.until>clock()?{action:null,reason:"Pause after a mistake: "+failed.reason}:decision;
   };
-  brain=createMinecraftBrain({client,worldId,advisor,computation:{planner:explorer},config:{actionTimeoutMs:60000,...config},survival:false,storage:false,night:{},loot:{radius:8,stockLimits:{'minecraft:dirt':0,'minecraft:egg':0,'minecraft:cobblestone':144,'minecraft:cobbled_deepslate':64,'minecraft:granite':0,'minecraft:diorite':0,'minecraft:andesite':0,'minecraft:tuff':0,'minecraft:clay_ball':0,...(manageSpoil?{'minecraft:netherrack':0,'minecraft:moss_block':0}:{}),'minecraft:iron_bars':0,'minecraft:end_stone':0,'minecraft:gravel':16}},cognition:{memory:cognitionMemory},neural:{memory:neuralMemory},
-    defense:{attackPlayers:false},hunting:{foodReserve:6,radius:16,targets:{},prepareWool:true},reactors:[createEndSafetyReactor({client}),...(spoil?[spoil]:[]),...(recovery?[recovery]:[]),controller.reactor],
-    adapterOptions:{trackedBlocks:['#logs','#ores','#workstations','#crops','stone','cobblestone','deepslate','cobbled_deepslate','blackstone','obsidian','gravel','end_portal','end_portal_frame',...NETHER_TRACKED_BLOCKS].filter(n=>n.startsWith('#')||client.registry.blocksByName[n])}});
+  brain=createMinecraftBrain({client,worldId,advisor,computation:{planner:explorer},config:{actionTimeoutMs:60000,...config},survival:false,storage:false,night:{},loot:{radius:8,stockLimits:{'minecraft:dirt':0,'minecraft:egg':0,'minecraft:cobblestone':144,'minecraft:cobbled_deepslate':64,'minecraft:granite':0,'minecraft:diorite':0,'minecraft:andesite':0,'minecraft:tuff':0,'minecraft:clay_ball':0,...(manageSpoil?{'minecraft:netherrack':0,'minecraft:moss_block':0}:{}),'minecraft:iron_bars':0,'minecraft:end_stone':0,'minecraft:gravel':16,...(portalSurvey&&manageSpoil?{'minecraft:snowball':Math.max(48,reserves['minecraft:snowball']||0)}:{})}},cognition:{memory:cognitionMemory},neural:{memory:neuralMemory},
+    defense:{attackPlayers:false},hunting:{foodReserve:villageSupplies?16:6,radius:villageSupplies?24:16,targets:villageSupplies&&!portalSurvey?{feather:24}:{},prepareWool:true},reactors:[createEndSafetyReactor({client}),...(camp?[camp]:[]),...(spoil?[spoil]:[]),...(recovery?[recovery]:[]),controller.reactor],
+    adapterOptions:{trackedBlocks:['#logs','#ores','#workstations','#crops','#beds','stone','cobblestone','deepslate','cobbled_deepslate','blackstone','obsidian','gravel','end_portal','end_portal_frame',...NETHER_TRACKED_BLOCKS].filter(n=>n.startsWith('#')||client.registry.blocksByName[n])}});
+  camp?.attach(brain);
   if(recovery){
     let detach;
     const release=()=>{detach?.();detach=undefined;client.off('end',release);};

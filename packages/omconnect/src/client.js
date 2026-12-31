@@ -29,7 +29,7 @@ import {decideFallRescue} from './fall-safety.js';
 import {OMHumanize} from './humanize.js';
 import { EntityMotion } from './entity-motion.js';
 
-export const OMCONNECT = Object.freeze({ name: 'OMConnect', version: '1.0.0-Arthas-beta4', versionName: 'Version Arthas', displayVersion: 'v1.0.0Arthas-beta4', author: 'y9kudo', apiVersion: 1, minecraftVersions: NATIVE_VERSIONS, javaReleases: JAVA_RELEASES, authentication: ['offline', 'microsoft'] });
+export const OMCONNECT = Object.freeze({ name: 'OMConnect', version: '1.0.0', versionName: 'Version Arthas', displayVersion: 'v1.0.0 Arthas Stable', author: 'y9kudo', apiVersion: 1, minecraftVersions: NATIVE_VERSIONS, javaReleases: JAVA_RELEASES, authentication: ['offline', 'microsoft'] });
 export class OMConnect extends EventEmitter {
   constructor(options = {}, { createProtocolClient, physics = stepPhysics, versionProfile = null,navigationBackend=null } = {}) {
     super();
@@ -223,6 +223,12 @@ export class OMConnect extends EventEmitter {
       this.emit('health', {health:p.health,food:p.food});
     });
     c.on('open_window', p => { this.containers.open(p); this.stopMovement(); this.emit('container'); });
+    c.on('trade_list',p=>{
+      const window=this.containers.current;
+      if(!window||window.id!==p.windowId||!Array.isArray(p.trades)||p.trades.length>256)return;
+      window.offers=p.trades;
+      this.emit('container');
+    });
     c.on('close_window', p => { this.containers.close(p.windowId); this.emit('container'); });
     c.on('window_items', p => { if (this.inventory.updateWindow(p) || this.containers.updateWindow(p)) { this.emit('inventory', this.inventory.snapshot()); this.emit('container'); } });
     c.on('set_slot', p => { if (this.inventory.updateSlot(p) || this.containers.updateSlot(p)) { this.emit('inventory', this.inventory.snapshot()); this.emit('container'); } });

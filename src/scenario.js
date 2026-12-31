@@ -42,9 +42,10 @@ export function validateScenario(input) {
 }
 
 /** A scenario is a reactor/controller, not a Minecraft client. The application owns both. */
-export function createScenario({ scenario, catalog, taxonomy = createBlockTaxonomy(catalog), stations = {}, getBlock, explorationRadius = 24, resourceFactory, navigationFactory, strongholdSearch, dragonCombat, explorationPlanner,netherFactory,memory,isOutdoor }) {
+export function createScenario({ scenario, catalog, taxonomy = createBlockTaxonomy(catalog), stations = {}, getBlock, explorationRadius = 24, resourceFactory, navigationFactory, strongholdSearch, dragonCombat, explorationPlanner,netherFactory,memory,isOutdoor,portalSurvey,village,travelSupplies }) {
   const definition = validateScenario(scenario), completed = [], resources = new Map(), origins = new Map(), shelters=new Map(), visited = [], portals = new Map();
   const navigation=new Map(),nether=new Map();let activeNether=null;
+  let activeVillage=null;
   let recoveryPortalUntil=0;
   const rejectedSites=new Set();
   function rememberShelter(id,origin,wood){
@@ -125,6 +126,24 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       return act('swim',{position:step.position},"Pass the waterway OMVectorize Air Control.");
     }
     const inv = o.inventory || {}, blocks = o.world?.sampledBlocks || [];
+    let foraging=false;
+    if(village&&(step.type==='stronghold'||step.type==='resources'&&(step.targets['minecraft:arrow']||step.targets['minecraft:bow']))){
+      const arrows=step.targets?.['minecraft:arrow']??128;
+      const allowSnow=step.type==='stronghold'&&!!portalSurvey&&definition.steps.some(s=>s.type==='dragon');
+      const stocking=allowSnow&&!!portalSurvey.exportMemory().portal;
+      const kit=stocking&&travelSupplies?.departure?.(o);
+      if(kit?.ready)return portalSurvey.react(o,homeAnchor);
+      const supplies=travelSupplies?.react(o,{arrows,stocking,allowSnow});
+      if(supplies?.action){activeVillage=travelSupplies;return supplies;}
+      const shop=allowSnow&&inv['minecraft:snowball']>=32?null:village.react(o,{arrows,wantBow:true});
+      if(shop?.action){activeVillage=village;return shop;}
+      if(step.type==='resources'&&step.targets['minecraft:arrow']&&step.targets['minecraft:bow']){
+        const search=travelSupplies?.roam?.(o,homeAnchor,{arrows});
+        if(search?.action){activeVillage=travelSupplies;return search;}
+      }
+      if(kit&&Object.keys(kit.tools).length)return supply(step.id+':kit',kit.tools,o);
+      foraging=!!kit&&!kit.ready;
+    }
     if(step.type==='netherResources'){
       const prior=definition.steps.slice(0,index);
       const crossing=prior.findLast(s=>s.type==='travel');
@@ -335,6 +354,8 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
         return null;
       }
       const exiting = o.dimension === 'minecraft:the_end' && step.dimension === 'minecraft:overworld';
+      const drop=step.dimension==='minecraft:the_end'&&portalSurvey?.ready(o);
+      if(drop)return act('enterPortal',{...drop,dimension:step.dimension},'Step into the confirmed center of the active End portal.');
       const expected = exiting || step.dimension === 'minecraft:the_end' ? 'minecraft:end_portal' : 'minecraft:nether_portal';
       const distanceTo = b => Math.hypot(b.position.x-o.self.position.x,b.position.y-o.self.position.y,b.position.z-o.self.position.z);
       const portal = blocks.filter(b => b.name === expected && (!getBlock?.(b.position) || nameAt(b.position) === expected))
@@ -390,6 +411,7 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     }
     if (step.type === 'stronghold') {
       if (o.dimension !== 'minecraft:overworld') return idle("Searching for the Fort overworld.");
+      if (portalSurvey) return portalSurvey.react(o,homeAnchor,{foraging});
       if (blocks.some(b => b.name === 'minecraft:end_portal_frame')) return null;
       const flights = o.endgame?.eyes || [], recent = flights.slice(-4), last = flights.at(-1), here = o.self.position;
       if (!last || Math.hypot(here.x - last.launched.x, here.z - last.launched.z) >= 48) {
@@ -411,6 +433,7 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       return explore(o, 'ores');
     }
     if (step.type === 'endPortal') {
+      if (portalSurvey?.ready(o)) return null;
       if (blocks.some(b => b.name === 'minecraft:end_portal')) return null;
       const frame = blocks.find(b => b.name === 'minecraft:end_portal_frame' && b.properties?.eye === false);
       if (!frame) return idle("Need a visible empty frame of existing End-portal.");
@@ -431,7 +454,7 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     }
   };
   const reactor = { id: 'overmind:scenario', apiVersion: 1, react(o) {
-    activeResource=null;activeNavigation=null;activeNether=null;
+    activeResource=null;activeNavigation=null;activeNether=null;activeVillage=null;
     if(!homeAnchor&&index===0&&o.dimension==='minecraft:overworld'&&o.self?.position&&['x','y','z'].every(k=>Number.isFinite(o.self.position[k])))homeAnchor=Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(o.self.position[k])]));
     if(o.dimension==='minecraft:overworld'&&o.self?.position&&index<=definition.steps.findIndex(s=>s.type==='shelter')&&definition.steps[index]?.type!=='shelter')recordHomeTrail(homeTrail,o.self.position);
     for (const [key,portal] of portals) if(portal.name==='minecraft:end_portal'&&portal.dimension===o.dimension && getBlock?.(portal.position) && nameAt(portal.position)!==portal.name) portals.delete(key);
@@ -448,9 +471,10 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
   } };
   return { reactor, snapshot: () => jsonCopy(state), definition: () => jsonCopy(definition),
     exportMemory:()=>jsonCopy({schemaVersion:1,definition,completed,homeAnchor,homeTrail,
+      ...(portalSurvey?{survey:portalSurvey.exportMemory()}:{}),
       shelters:[...shelters].map(([id,{blueprint,wood}])=>({id,origin:blueprint.origin,wood})),
       portalSites:[...origins].map(([id,site])=>({id,...site})),
       portals:[...portals.values()],nether:{...memory?.nether,...Object.fromEntries([...nether].map(([id,r])=>[id,r.exportMemory()]))}}),
     restart(){index=0;completed.length=0;resources.clear();navigation.clear();nether.clear();activeResource=null;activeNavigation=null;activeNether=null;state={status:'pending',current:definition.steps[0].id,completed:[],reason:"Rechecking of stock after loss of equipment."};},
-    recordResult(event,action) { activeResource?.recordResult?.(event,action);activeNavigation?.recordResult?.(event,action);activeNether?.recordResult?.(event,action);if(definition.steps[index]?.type==='dragon')dragonCombat?.recordResult?.(event,action); } };
+    recordResult(event,action) { if(activeVillage)return activeVillage.recordResult(event,action);activeResource?.recordResult?.(event,action);activeNavigation?.recordResult?.(event,action);activeNether?.recordResult?.(event,action);if(definition.steps[index]?.type==='stronghold')portalSurvey?.recordResult?.(event,action);if(definition.steps[index]?.type==='dragon')dragonCombat?.recordResult?.(event,action); } };
 }

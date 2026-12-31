@@ -1,6 +1,6 @@
 # Version Arthas · curriculum and game trials
 
-Display name: **v1.0.0Arthas-dev.2**, or **Version Arthas**. OvermindMC/OMConnect package version: `1.0.0-Arthas-dev.2`. Author: y9kudo, MIT. This is a development prerelease; stable 1.0.0 requires verified autonomous Dragon completion.
+Display name: **v1.0.0Arthas-dev.2**, or **Version Arthas**. OvermindMC/OMConnect package version: `1.0.0-Arthas-dev.2`. Author: y9kudo, MIT. This guide records the development build. See [current release and campaign status](V1-READINESS.md).
 
 ## Two different applications curriculum
 

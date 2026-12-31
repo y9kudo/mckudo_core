@@ -17,7 +17,7 @@ export declare function findMenuSlot(menu:MenuObservation,selector:{item?:string
 export interface SwimRouteOptions {start:Position;goal:Position;getBlock:(p:Position)=>NavigationBlock|null;signal?:AbortSignal;maxNodes?:number;maxDistance?:number;airTicks?:number;airReserveTicks?:number;ticksPerBlock?:number;waterBreathing?:boolean;}
 export interface SwimRouteResult {status:'planned'|'blocked';reason:string;mode?:'swim';waypoints:Position[];visited:number;cost?:number;airRemainingTicks?:number;}
 export interface VolumeResult {clear:boolean;reason:string;position?:Position;water?:boolean;submerged?:boolean;fraction?:number;submergedSamples?:number;samples?:number;}
-export declare const OMVECTORIZE:Readonly<{name:'OMVectorize';author:'y9kudo';version:string;versionName:'Version Arthas';displayVersion:'v1.0.0Arthas-beta4';modes:readonly string[];predictions:readonly string[]}>;
+export declare const OMVECTORIZE:Readonly<{name:'OMVectorize';author:'y9kudo';version:string;versionName:'Version Arthas';displayVersion:'v1.0.0 Arthas Stable';modes:readonly string[];predictions:readonly string[]}>;
 export declare function volumeClearance(options:{position:Position;getBlock:SwimRouteOptions['getBlock'];height?:number;radius?:number}):VolumeResult;
 export declare function traceVolume(options:{from:Position;to:Position;getBlock:SwimRouteOptions['getBlock'];height?:number;radius?:number}):VolumeResult;
 export declare function planSwimRoute(options:SwimRouteOptions):SwimRouteResult;
@@ -97,7 +97,7 @@ export interface EndEvidence {exitPortal?:{confirmed:true;from:'minecraft:the_en
 export interface PillarArgs {count?:number;block?:string;}
 export interface PillarResult {ok:true;serverConfirmed:true;placed:(Position & {block:string})[];position:Position;}
 export interface OMSnapshot extends OMState { authentication:AuthenticationState; time:OMTime; equipment:ReturnType<OMInventory["equipment"]>; identity: typeof OMCONNECT; inventory: Record<string, number>; loadedChunks: number; metrics: OMMetrics; }
-export declare const OMCONNECT: Readonly<{ name: 'OMConnect'; version: '1.0.0-Arthas-beta4'; versionName: 'Version Arthas'; displayVersion: 'v1.0.0Arthas-beta4'; author: 'y9kudo'; apiVersion: 1; minecraftVersions: readonly string[]; javaReleases: readonly string[]; authentication: readonly string[] }>;
+export declare const OMCONNECT: Readonly<{ name: 'OMConnect'; version: '1.0.0'; versionName: 'Version Arthas'; displayVersion: 'v1.0.0 Arthas Stable'; author: 'y9kudo'; apiVersion: 1; minecraftVersions: readonly string[]; javaReleases: readonly string[]; authentication: readonly string[] }>;
 export declare const OM_SKILLS: readonly string[];
 export interface FallPolicy { health?:number; minHealthAfter?:number; maxDamage?:number; slowFalling?:boolean; sneaking?:boolean; }
 export interface FallAssessment { height:number; landing:string|null; estimatedDamage:number|null; healthAfter:number|null; survivable:boolean; allowed:boolean; reason:string; }
@@ -229,12 +229,12 @@ export declare class OMPeer {
 export interface Fleet { agents: Map<string, OMConnect>; peers: Map<string, OMPeer>; connect(): Promise<this>; snapshot(): Record<string, { agent: OMSnapshot; peer: ReturnType<OMPeer['snapshot']> }>; close(): Promise<void>; }
 export declare const DEFAULT_AGENT_NAMES: readonly string[];
 export declare function createFleet(options?: { count?: number; names?: string[]; connection?: OMOptions; team?: string; settleMs?: number; createClient?: (options: OMOptions) => OMConnect }): Fleet;
-export interface ProjectileProfile { weapon: 'bow' | 'crossbow' | 'trident'; speed: number; gravity: number; drag: number; waterDrag: number; }
-export declare function projectileProfile(weapon?: 'bow' | 'crossbow' | 'trident', chargeTicks?: number): ProjectileProfile;
+export interface ProjectileProfile { weapon: 'bow' | 'crossbow' | 'trident' | 'snowball'; speed: number; gravity: number; drag: number; waterDrag: number; }
+export declare function projectileProfile(weapon?: 'bow' | 'crossbow' | 'trident' | 'snowball', chargeTicks?: number): ProjectileProfile;
 export type ProjectileTrace = { status: 'clear'; path: Position[]; position: Position; ticks: number } | { status: 'blocked'; path: Position[]; ticks: number; collision: { t: number; cell: Position; reason: string } };
 export declare function traceProjectile(options: { origin: Position; velocity: Position; profile?: ProjectileProfile; ticks?: number; getBlock: (p: Position) => NavigationBlock | null }): ProjectileTrace;
 export type AimSolution = { status: 'aimed'; yaw: number; pitch: number; ticks: number; predicted: Position; error: number; velocity: Position; path: Position[]; hitConfirmed: false } | { status: 'blocked'; reason: string; hitConfirmed: false };
-export declare function solveAim(options: { origin: Position; target: Position; targetVelocity?: Position; inheritedVelocity?: Position; predictTarget?: (ticks:number)=>Position; weapon?: 'bow' | 'crossbow' | 'trident'; chargeTicks?: number; maxTicks?: number; radius?: number; getBlock: (p: Position) => NavigationBlock | null }): AimSolution;
+export declare function solveAim(options: { origin: Position; target: Position; targetVelocity?: Position; inheritedVelocity?: Position; predictTarget?: (ticks:number)=>Position; weapon?: 'bow' | 'crossbow' | 'trident' | 'snowball'; chargeTicks?: number; maxTicks?: number; radius?: number; getBlock: (p: Position) => NavigationBlock | null }): AimSolution;
 export interface PlayerObservation { uuid: string; username: string | null; listed: boolean | null; latency: number | null; gameMode: number | null; entityId: string | null; observed: boolean; position: Position | null; yaw: number | null; headYaw: number | null; pitch: number | null; managedAgent: boolean; }
 export interface PlayerEntity { id: string; uuid: string; kind: 'player'; username: string; position: Position; velocity: Position; yaw: number; headYaw: number; pitch: number; eyeHeight: number; }
 export declare class OMPlayers {

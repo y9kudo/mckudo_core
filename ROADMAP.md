@@ -2,14 +2,14 @@
 
 OvermindMC is a Minecraft Java agent library maintained by y9kudo. The current published build and installation instructions are in [README](README.md); completed changes are recorded in [CHANGELOG](CHANGELOG.md).
 
-## Stable Arthas acceptance
+## After Arthas Stable 1.0.0
 
 - Complete a Survival campaign from an empty inventory to the agent's own confirmed Ender Dragon defeat on a fixed build.
 - Resolve observed navigation, resource acquisition, recovery and combat failures through reusable kernel policies and regression tests.
 - Verify the public APIs, type declarations and installation archives on the supported CI platforms.
 - Keep operational worlds and player journals private while publishing reproducible API tests and a clear summary of verified capabilities.
 
-See [release readiness](docs/V1-READINESS.md) and [quality policy](docs/QUALITY.md) for acceptance requirements. An unfinished engineering campaign is not a stable-release result.
+The full autonomous Survival campaign remains open. See [campaign criteria](docs/V1-READINESS.md) and [quality policy](docs/QUALITY.md) for the evidence required.
 
 ## Compatibility
 

@@ -71,14 +71,14 @@ export function chooseCraftingRecipe(registry, item, inventory, { ingredients, r
   return null;
 }
 
-function menu(c, window = null) {
+export function menu(c, window = null) {
   const assert = () => { if (window ? c.containers.current !== window || !window.ready : c.containers.current) throw new Error("Server closed or replaced the window."); };
   return { id: window?.id || 0, assert, slots: () => { assert(); return window ? window.slots : c.inventory.slots; },
     revision: () => window ? c.containers.revision : c.inventory.revision,
     event: window ? 'container' : 'inventory', playerStart: window ? window.topSlots ?? window.storageSlots : 9 };
 }
 
-async function click(c, m, slot, button, mode, signal, confirmed) {
+export async function click(c, m, slot, button, mode, signal, confirmed) {
   live(c, signal); m.assert(); const revision = m.revision();
   // Vanilla assumes client prediction for normal clicks. Deliberately mismatched
   // state requests a complete authoritative response, including the cursor.
@@ -103,7 +103,7 @@ async function withdraw(c, m, slot, signal) {
   await click(c, m, slot, 0, 1, signal, () => !m.slots()[slot] && c.inventory.count(source.name) >= before + source.count && !c.inventory.cursor);
 }
 
-async function closeMenu(c, window, signal) {
+export async function closeMenu(c, window, signal) {
   if (!window) return;
   try { if (c.client?.state === 'play') c.write('close_window', { windowId: window.id }); }
   finally { c.containers.close(window.id); c.containerRequest = false; }
@@ -351,7 +351,10 @@ export async function smelt(c, args, signal, runtime) {
       markBusy(c,station.position);
       throw new Error("Furnace is busy: existing items are not used.");
     }
-    for (const [name, amount, slot] of [[input, count, 0], [fuel, fuelCount, 1]]) for (let n = 0; n < amount; n++) {
+    // A furnace with input can consume the first fuel item in the very
+    // same tick, before a click acknowledgement reports the fuel count.
+    // Stage all fuel in an empty furnace so both transfers remain observable.
+    for (const [name, amount, slot] of [[fuel, fuelCount, 1], [input, count, 0]]) for (let n = 0; n < amount; n++) {
       const source = m.slots().findIndex((s, index) => index >= m.playerStart && index < m.playerStart + 36 && s?.name === name);
       if (source < 0) throw new Error(`The subject is gone ${name}.`);
       await moveOne(c, m, source, slot, signal);

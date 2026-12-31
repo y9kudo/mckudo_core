@@ -6,18 +6,28 @@ import {planPearlEscape} from '../packages/omconnect/src/fall-safety.js';
 import {isAir,isFullBlock,planRoute} from './navigation.js';
 import {bridgeMaterials,solveAim,perchedDragonHead,traceVisibility} from '../omconnect/index.js';
 
+import {createArrowRecovery} from './arrow-recovery.js';
+import {createPerchPosition} from './perch-position.js';
+import {planTerrainAdvance} from './terrain-advance.js';
 const floor=p=>({x:Math.floor(p.x),y:Math.floor(p.y),z:Math.floor(p.z)});
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 const act=(skill,args,reason,priority=100)=>({action:{skill,args},reason,priority});
 const idle=reason=>({action:null,reason});
 
 /** Native End policy: observed trajectories, reversible towers and cage openings. */
-export function createDragonPolicy({client,maxTowerHeight=48}={}) {
+export function createDragonPolicy({client,maxTowerHeight=48,preferRange=false}={}) {
   if(!client?.world||!Number.isInteger(maxTowerHeight)||maxTowerHeight<1||maxTowerHeight>64)throw new Error("Dragon policy: client and maxTowerHeight 1–64.");
   let tower=null,failures=0,lastReason="Wait End.",pearlUntil=0;
   const openedCrystals=new Set(),pendingShots=new Map(),shotTicks=new Map();
+  const recovery=createArrowRecovery({client});
+  const rejectedBases=new Map();
+  const baseKey=p=>[p.x,p.y,p.z].join('/');
+  const rejected=p=>(rejectedBases.get(baseKey(p))??0)>Date.now();
   const block=p=>client.world.blockAt(p);
-  const shot=(e,from=client.state.position)=>solveAim({origin:{...from,y:from.y+1.52},target:{...e.position,y:e.position.y+(e.name==='ender_dragon'?1.8:(client.registry.entitiesByName[e.name]?.height??2)/2)},targetVelocity:e.velocity||{x:0,y:0,z:0},getBlock:block});
+  const perch=createPerchPosition({getBlock:block});
+  let snow=false,roarAt=null;
+  const shootArgs=e=>snow&&e.name==='end_crystal'?{entityId:e.id,weapon:'snowball'}:{entityId:e.id};
+  const shot=(e,from=client.state.position)=>solveAim({weapon:snow&&e.name==='end_crystal'?'snowball':'bow',origin:{...from,y:from.y+1.52},target:{...e.position,y:e.position.y+(e.name==='ender_dragon'?1.8:(client.registry.entitiesByName[e.name]?.height??2)/2)},targetVelocity:e.velocity||{x:0,y:0,z:0},getBlock:block});
   const shootable=(e,from)=>shot(e,from).status==='aimed';
   const ownSupport=o=>client.pillarBlocks?.has(`${o.dimension}/${Math.floor(o.self.position.x)},${Math.round(o.self.position.y)-1},${Math.floor(o.self.position.z)}`);
   const cages=e=>{
@@ -64,29 +74,28 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
     }
     return found.sort((a,b)=>a.d-b.d)[0]?.p||null;
   };
-  const perchedMelee=(dragon,here)=>{
+  const perchedMelee=(dragon,here,urgent=false)=>{
     const head=perchedDragonHead(dragon);if(!head)return idle("The position of the dragon's head is not yet known.");
     const eye={...here,y:here.y+1.62};
     if(dist(eye,head)<3&&traceVisibility({origin:eye,target:head,getBlock:block,maxDistance:4}).visible)
-      return act('attackDragon',{entityId:dragon.id,critical:true},"Hit the head with a sword on the dragon sitting down; Screams only when jumping safely.",800);
+      return act('attackDragon',{entityId:dragon.id,critical:!urgent},'Strike the visible head while the dragon is perched.',800);
     const candidates=[];
-    for(const [dx,dz] of [[2,0],[-2,0],[0,2],[0,-2],[2,2],[2,-2],[-2,2],[-2,-2]])for(let y=Math.floor(head.y)-3;y<=Math.floor(head.y);y++){
+    for(const [dx,dz] of [[2,0],[-2,0],[0,2],[0,-2],[2,2],[2,-2],[-2,2],[-2,-2],[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1],[0,0]])for(let y=Math.floor(head.y)-4;y<=Math.floor(head.y);y++){
       const q={x:Math.floor(head.x+dx),y,z:Math.floor(head.z+dz)},center={x:q.x+.5,y:y+1.62,z:q.z+.5};
       const support=block({...q,y:y-1});
       if(!isFullBlock(support)||support.name==='end_portal'||support.name==='end_gateway'||!isAir(block(q))||!isAir(block({...q,y:y+1}))||dist(center,head)>=3)continue;
       if(!traceVisibility({origin:center,target:head,getBlock:block,maxDistance:4}).visible)continue;
-      const route=planRoute({start:floor(here),goal:q,getBlock:block,maxNodes:3500,maxDistance:48,maxDrop:2,canDig:()=>false});
-      if(route.status==='planned')candidates.push({q,cost:route.cost});
+      candidates.push(q);
     }
-    const best=candidates.sort((a,b)=>a.cost-b.cost)[0];
-    return best?act('navigate',{...best.q,range:0,bridge:false,sprintJump:false},"Approach the head of the sitting dragon on the observed support.",600):idle("There is no safe approach to the head of the sitting dragon.");
+    const path=candidates.length&&planRouteToAny({start:floor(here),goals:candidates,getBlock:block,maxNodes:3500,maxDistance:48,maxDrop:2});
+    return path?.status==='planned'?act('navigate',{...path.selectedGoal,range:0,bridge:false,sprintJump:false},'Approach the perched head from a supported position.',600):idle('No safe approach to the perched head.');
   };
   const towerPlan=(e,o)=>{
     const available=bridgeMaterials(client.registry,client.inventory.items(),{blockAtState:id=>client.world.Block.fromStateId(id,0)}).reduce((n,b)=>n+b.count,0),here=floor(o.self.position),goalY=Math.floor(e.position.y);
     const options=[];
     for(const [dx,dz] of [[5,0],[-5,0],[0,5],[0,-5]])for(let dy=6;dy>=-8;dy--){
       const anchor={x:Math.floor(e.position.x)+dx,y:here.y+dy,z:Math.floor(e.position.z)+dz},height=goalY-anchor.y;
-      if(height<0||height>maxTowerHeight||height>available||!isFullBlock(block({...anchor,y:anchor.y-1})))continue;
+      if(height<0||height>maxTowerHeight||height>available||rejected(anchor)||!isFullBlock(block({...anchor,y:anchor.y-1})))continue;
       if(!Array.from({length:height+4},(_,y)=>isAir(block({...anchor,y:anchor.y+y}))).every(Boolean))continue;
       const face=cageFace(e,[Math.sign(dx),Math.sign(dz)]);
       if(!face.some(p=>block(p)?.name==='iron_bars')||face.some(p=>block(p)?.name==='iron_bars'&&!editDecision(client,'dig',p).allowed))continue;
@@ -98,17 +107,33 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
   };
   const rangedTowerPlan=(e,o)=>{
     const available=bridgeMaterials(client.registry,client.inventory.items(),{blockAtState:id=>client.world.Block.fromStateId(id,0)}).reduce((n,b)=>n+b.count,0);
-    const here=floor(o.self.position),goalY=Math.floor(e.position.y)-1,options=[];
-    for(const radius of [18,24,30])for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]){
-      const x=Math.floor(e.position.x+dx*radius),z=Math.floor(e.position.z+dz*radius);
+    const here=floor(o.self.position),options=[];
+    // A snowball can clear a lip well above the thrower. Test the lowest
+    // useful shot first, staying out of the blast and away from the fountain.
+    const offsets=snow?[24,21,18,15,12,8,4,1]:[1];
+    const sites=[];
+    if(Math.hypot(here.x+.5-e.position.x,here.z+.5-e.position.z)>=13)sites.push(here);
+    for(const radius of snow?[14,18,23]:[18,24,30])for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]){
+      sites.push({x:Math.floor(e.position.x+dx*radius),z:Math.floor(e.position.z+dz*radius)});
+    }
+    for(const {x,z} of sites){
       for(let y=here.y+6;y>=here.y-8;y--){
-        const anchor={x,y,z},height=goalY-y;
-        if(height<3||height>maxTowerHeight||height>available||!isFullBlock(block({...anchor,y:y-1}))||!isAir(block(anchor))||!isAir(block({...anchor,y:y+1})))continue;
-        if(!Array.from({length:height+3},(_,step)=>isAir(block({...anchor,y:y+step}))).every(Boolean))continue;
-        const top={x:x+.5,y:goalY,z:z+.5};
-        if(dist(top,e.position)<12||!shootable(e,top))continue;
-        const route=planRoute({start:here,goal:anchor,getBlock:block,maxNodes:3000,maxDistance:96,maxDrop:2});
-        if(route.status==='planned')options.push({anchor,topY:goalY,cost:route.cost+height*3});
+        const anchor={x,y,z};
+        if(rejected(anchor)||!isFullBlock(block({...anchor,y:y-1}))||!isAir(block(anchor))||!isAir(block({...anchor,y:y+1})))continue;
+        let previous=-1;
+        for(const drop of offsets){
+          const topY=Math.max(y,Math.floor(e.position.y)-drop),height=topY-y;
+          if(height===previous)continue;
+          previous=height;
+          if(height>maxTowerHeight||height>available)break;
+          if(!Array.from({length:height+3},(_,step)=>isAir(block({...anchor,y:y+step}))).every(Boolean))break;
+          const top={x:x+.5,y:topY,z:z+.5};
+          if(dist(top,e.position)<12||!shootable(e,top))continue;
+          const route=planRoute({start:here,goal:anchor,getBlock:block,maxNodes:3000,maxDistance:96,maxDrop:2});
+          const exposed=height>5?Math.max(0,43-Math.hypot(top.x,top.z)):0;
+          if(route.status==='planned')options.push({anchor,topY,cost:route.cost+height*6+exposed});
+          break;
+        }
         break;
       }
     }
@@ -117,7 +142,11 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
   };
   const react=o=>{
     if(o.dimension!=='minecraft:the_end')return idle("Dragon fight is available in End.");
+    recovery.observe();
+    const ranged=!!(o.inventory?.['minecraft:bow']&&o.inventory?.['minecraft:arrow']);
+    snow=!!o.inventory?.['minecraft:snowball']&&!ranged;
     const decision=dragonDecision(o),here=o.self.position;
+    roarAt=o.entities.some(e=>e.name==='ender_dragon'&&e.phase===7)?(roarAt??Date.now()):null;
     if(decision.mode==='completed')return null;
     if(Date.now()<pearlUntil)return act('wait',{durationMs:200},'Wait for the server to confirm the pearl landing.',850);
     if(o.self.onGround===false&&tower)return idle('Wait for the next confirmed pillar landing.');
@@ -135,18 +164,29 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
         return act('escapePearl',{},'Use a verified landing to leave an isolated column of uncertain ownership.',850);
       }
     }
-    const cloud=o.entities.find(e=>e.name==='area_effect_cloud'&&dist(e.position,here)<(e.radius||3)+2);
+    const cloud=o.entities.find(e=>e.name==='area_effect_cloud'&&Math.abs(e.position.y-here.y)<3&&
+      Math.hypot(e.position.x-here.x,e.position.z-here.z)<(e.radius||3)+2);
     if(cloud)return ownSupport(o)?act('descendPillar',{count:1},"Walk from your own support below the cloud.",1000):act('evade',{from:cloud.position},"Out of the air cloud.",1000);
     if(o.self.health<=8)return idle("We need to restore health before the fight continues.");
     if(tower){
       const e=o.entities.find(e=>e.id===tower.entityId);
-      if(Math.hypot(here.x-tower.anchor.x-.5,here.z-tower.anchor.z-.5)>.2)return act('navigate',{...tower.anchor,range:0,bridge:false,sprintJump:false},"Approach the tested post.");
-      if(here.y<tower.topY-.1){tower.mode='climb';return act('pillar',{count:1},'Climb one confirmed block toward the cage.',850);}
+      // The movement executor completes a route on entering its target
+      // cell. The pillar executor performs its own fine alignment there.
+      if(Math.floor(here.x)!==tower.anchor.x||Math.floor(here.z)!==tower.anchor.z||here.y<tower.anchor.y-.1)
+        return act('navigate',{...tower.anchor,range:0,bridge:false,sprintJump:false},'Reach the verified base of the pillar.');
+      if(here.y<tower.topY-.1){
+        const dragon=o.entities.find(e=>e.name==='ender_dragon'&&e.position);
+        if(dragon&&dist(dragon.position,here)<19){
+          if(ownSupport(o)){tower.mode='descend';return act('descendPillar',{count:1},'Lower exposure while the dragon passes the tower.',850);}
+          return act('wait',{durationMs:320},'Wait for the dragon to pass before climbing.',850);
+        }
+        tower.mode='climb';return act('pillar',{count:1},'Climb one confirmed block to the firing position.',850);
+      }
       if(tower.kind==='ranged'){
         if(tower.mode==='waiting'&&Date.now()<(pendingShots.get(e.id)||0))return act('wait',{durationMs:250},"Wait for the crystal to hit the long pole.");
         if(tower.shots<3&&shootable(e,here)){
           const aim=shot(e,here);shotTicks.set(e.id,aim.ticks);
-          return act('shoot',{entityId:e.id},"Shoot open crystal from a safe distance.");
+          return act('shoot',shootArgs(e),"Shoot open crystal from a safe distance.");
         }
         tower.mode='descend';return ownSupport(o)?act('descendPillar',{count:1},"Return from the firing position after the verified shots."):idle("No own launch support found.");
       }
@@ -168,20 +208,48 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
         // Breath pools persist between perches. Never return to the same
         // sword position just because the exit path cleared the cloud.
         const head=perchedDragonHead(dragon);
-        const danger=dragon.phase!==6||o.self.health<16||o.entities.some(e=>
-          e.name==='area_effect_cloud'&&head&&dist(e.position,head)<(e.radius||3)+5);
+        if(head&&dragon.phase===5&&o.self.health>=16&&!ranged){
+          // The dragon remains facing the old cloud while breathing. Wait
+          // beside the fountain on its clear flank for the next head turn.
+          const spot={x:head.x+(head.x-dragon.position.x)*.38,z:head.z+(head.z-dragon.position.z)*.38};
+          if(Math.hypot(spot.x-here.x,spot.z-here.z)>8){
+            const stage=perch.stage(o,spot);
+            if(stage)return stage;
+            if(Math.hypot(here.x,here.z)<6)return act('wait',{durationMs:220},'Hold a safe flank outside the breath cloud.');
+          }
+        }
+        const closeRoar=dragon.phase===7&&Date.now()-roarAt<950&&head&&dist({...here,y:here.y+1.62},head)<4&&
+          !ranged&&['iron_sword','diamond_sword','netherite_sword'].some(n=>o.inventory?.['minecraft:'+n]);
+        const danger=dragon.phase!==6&&!closeRoar||o.self.health<16||preferRange&&ranged||o.entities.some(e=>
+          e.name==='area_effect_cloud'&&head&&dist(e.position,head)<(e.radius||3)+3);
         if(danger){
           if(dist(here,dragon.position)<13)return act('evade',{from:{...dragon.position},digEscape:false},'Leave the breath attack area before the next volley.',950);
           return act('wait',{durationMs:350},'Hold a safe distance until the dragon leaves its breath attack.');
         }
       }
-      return dragon?perchedMelee(dragon,here):idle("The dragon sitting is no longer visible.");
+      return dragon?perchedMelee(dragon,here,!ranged):idle("The dragon sitting is no longer visible.");
+    }
+    const sparse=(o.inventory?.['minecraft:arrow']??0)<3;
+    if(sparse||decision.mode==='dragon'&&dist(here,o.entities.find(e=>e.name==='ender_dragon').position)>40){
+      const recover=recovery.recover(o);
+      if(recover)return recover;
+    }
+    if(!(snow&&decision.mode==='crystal')&&!ranged){
+      if(decision.mode==='dragon'){
+        const dragon=o.entities.find(e=>e.id===decision.entityId);
+        if(dragon?.phase!==9){
+          const stage=perch.stage(o);
+          if(stage)return stage;
+        }
+        return act('wait',{durationMs:350},'Wait for the next safe melee opening or a recoverable arrow.');
+      }
+      return idle('No ammunition for the remaining crystals.');
     }
     const clearCrystals=o.entities.filter(e=>e.name==='end_crystal'&&dist(e.position,here)>=12&&Date.now()>=(pendingShots.get(e.id)||0))
       .map(e=>({e,aim:shot(e)})).filter(s=>s.aim.status==='aimed').sort((a,b)=>a.aim.ticks-b.aim.ticks);
     if(clearCrystals.length){
       const chosen=clearCrystals[0];shotTicks.set(chosen.e.id,chosen.aim.ticks);
-      return act('shoot',{entityId:chosen.e.id},"Shoot a crystal with a proven trajectory.");
+      return act('shoot',shootArgs(chosen.e),"Shoot a crystal with a proven trajectory.");
     }
     if(o.entities.some(e=>e.name==='end_crystal'&&Date.now()<(pendingShots.get(e.id)||0)))return act('wait',{durationMs:250},"Wait for the arrow to come out.");
     // A nearby cage must not block a safe ground approach to another crystal.
@@ -190,13 +258,13 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
       .sort((a,b)=>Number(a.caged)-Number(b.caged)||a.distance-b.distance);
     const e=rankedCrystals[0]?.e??o.entities.find(e=>e.id===decision.entityId);
     if(!e)return idle("Target not observed; The absence of a dragon does not prove victory.");
-    if(!o.inventory['minecraft:bow']||!o.inventory['minecraft:arrow'])return idle("You need bow and arrows to fight.");
+    if(!snow&&(!o.inventory['minecraft:bow']||!o.inventory['minecraft:arrow']))return idle("You need bow and arrows to fight.");
     if(e.name==='ender_dragon'){
       if(e.phase===9)return act('wait',{durationMs:500},'Wait for server confirmation of the dragon death.');
       if(dist(here,e.position)>48&&dist(here,e.position)<82)
         return act('wait',{durationMs:300},'Conserve arrows until the circling dragon returns to range.');
     }
-    if(shootable(e))return act('shoot',{entityId:e.id},decision.reason);
+    if(shootable(e))return act('shoot',shootArgs(e),decision.reason);
     const ladder=nearbyLadder(here);
     if(ladder)return act('climbLadder',ladder,"Go up the observed ladder to the island and open the review.");
     if(e.name==='end_crystal'&&!rankedCrystals[0]?.caged){
@@ -216,7 +284,10 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
     }
     if(e.name==='end_crystal'&&!rankedCrystals[0]?.caged&&dist(here,e.position)<45){
       tower=rangedTowerPlan(e,o);
-      if(tower)return act('navigate',{...tower.anchor,range:0,bridge:false,sprintJump:false},"Go to the safe far pole for firing.");
+      if(tower){
+        if(baseKey(tower.anchor)===baseKey(floor(here)))return act('wait',{durationMs:75},'Check the footing before a short climb.');
+        return act('navigate',{...tower.anchor,range:0,bridge:false,sprintJump:false},'Move to the base of a short firing platform.');
+      }
     }
     if(e.name==='end_crystal' && cages(e).length){
       const lane=firingLane(e,here);
@@ -244,10 +315,27 @@ export function createDragonPolicy({client,maxTowerHeight=48}={}) {
         if(route.status==='planned')return act('navigate',{...q,range:0,bridge:false,sprintJump:true},"Approaching the observed slope to the firing position.");
       }
     }
+    if(e.name==='end_crystal'&&isFullBlock(block({...p,y:p.y-1}))){
+      const crystals=o.entities.filter(c=>c.name==='end_crystal');
+      const centroid=k=>Math.round(crystals.reduce((n,c)=>n+c.position[k],0)/crystals.length);
+      const goal={x:centroid('x'),z:centroid('z'),y:Math.min(p.y+5,65)};
+      const action=planTerrainAdvance({start:p,goal,getBlock:block,vertical:true,
+        canDig:(b,q)=>b.name==='end_stone'&&editDecision(client,'dig',q).allowed,
+        occupied:q=>crystals.some(c=>dist(c.position,q)<12)});
+      if(action)return {action,priority:100,reason:'Leave the blocked firing position on supported ground.'};
+    }
     return idle("No verified position for firing or lifting; Need a new field of observation.");
   };
   return {react(o){const result=react(o);lastReason=result?.reason||"The dragon's death confirmed.";return result;},recordResult(e,action){
-    if(e.outcome==='failure'){failures++;if(action.skill==='shoot')pendingShots.delete(action.args.entityId);}
+    perch.recordResult(e,action);
+    if(e.outcome==='failure'){
+      failures++;
+      if(action.skill==='shoot')pendingShots.delete(action.args.entityId);
+      if(tower&&failures>=2&&['navigate','pillar'].includes(action.skill)){
+        if(rejectedBases.size>=48)rejectedBases.delete(rejectedBases.keys().next().value);
+        rejectedBases.set(baseKey(tower.anchor),Date.now()+45000);
+      }
+    }
     else if(e.outcome==='success'){
       failures=0;
       if(action.skill==='escapePearl')pearlUntil=Date.now()+1700;
