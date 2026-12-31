@@ -53,6 +53,16 @@ test('friendly missions compile class goals, recipe goals and explicit navigatio
   assert.throws(()=>validateScenario({...mission,steps:[{...mission.steps[2],position:{x:0,z:0}}]}),/coordinates/);
 });
 
+test('mission counts default only when absent and Nether aliases never overwrite a target', () => {
+  for (const kind of ['get', 'craft']) {
+    assert.equal(defineMission([{ [kind]: 'furnace' }]).steps[0].targets['minecraft:furnace'], 1);
+    assert.throws(() => defineMission([{ [kind]: 'furnace', count: null }]), /count/);
+  }
+  assert.throws(() => defineMission([{ nether: { quartz: 3, 'minecraft:quartz': 1 } }]), /duplicate.*quartz/i);
+  assert.deepEqual(defineMission([{ nether: { quartz: 3, 'other:quartz': 1 } }]).steps[0].targets,
+    { 'minecraft:quartz': 3, 'other:quartz': 1 });
+});
+
 test('segmented A* reaches an observed frontier without inventing unloaded support',()=>{
   const getBlock=p=>p.x>8?null:p.y===100?stone:air;
   const options={start:{x:0,y:101,z:0},goal:{x:100,y:101,z:0},getBlock,maxDistance:12,maxNodes:512};

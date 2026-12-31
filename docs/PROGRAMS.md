@@ -2,6 +2,8 @@
 
 A program is a JSON document describing **what should happen and under which observed conditions**. The dashboard edits it as blocks; JavaScript applications execute the same document with `agent.runProgram(program, options)`.
 
+For a short linear array of `get`, `craft` and movement commands, use a [mission](MISSIONS-AND-BRIDGES.md). The dashboard interprets arrays as manager task queues. Use a program object here.
+
 ## A first program
 
 ```json
@@ -34,13 +36,15 @@ A program is a JSON document describing **what should happen and under which obs
 | `repeat` | `count`, `children` | Children finish `count` times |
 | `until` | `condition`, `maxIterations`, `children` | Condition becomes true before the iteration limit |
 
-Each block can set `priority` from -100 to 100 to adjust competition between parallel goals. One agent has one physical executor. Parallel control flow can keep multiple goals active, while their physical actions execute one at a time. Urgent core policies such as defense can take priority.
+Each block can set `priority` from -100 to 100. One agent has one physical executor. Equally ranked branches take turns within each parallel group. If one branch fails, the group stops proposing sibling actions. Nested adjustments keep ordinary proposals below the emergency threshold of 900 and leave emergency priorities unchanged.
 
-An if condition is evaluated when that block is first reached and selects one branch for that execution. An until condition is evaluated from new observations before continuing its next iteration. Reapplying a program resets its execution state. Already completed top-level tasks can be retained in saved queue state; unfinished scenario controllers rebuild their plans from current observations after restart.
+An `if` condition selects one branch when first reached. An `until` condition uses fresh observations. A checkpoint keeps the selected branch and progress within the current iteration. On the next iteration, resource and navigation blocks check their goals again. Applying a program replaces the selected agent's queue and resets progress. To continue a saved queue, [resume the existing tasks](TASK-ORCHESTRATION-V2.md).
+
+For travel over existing terrain, set `bridge: false` and `excavate: false`. Bridging defaults to true and excavation defaults to false. These settings apply to the navigation block. Resource collection may still change the world.
 
 ## Conditions
 
-Conditions use JSON Pointers into the latest observation. `/inventory/minecraft:oak_log` reads the count of that exact item. Namespace colons need no escaping; an item ID containing `/` uses `~1` in its pointer segment. An unavailable fact fails an ordinary comparison.
+Conditions use JSON Pointers into the latest observation. `/inventory/minecraft:oak_log` reads the count of that exact item. Namespace colons need no escaping. An item ID containing `/` uses `~1` in its pointer segment. An unavailable fact cannot confirm a comparison, even under `not`. Use `exists: false` to test for absence explicitly. An unconfirmed `if` takes the optional `else` branch. An `until` loop continues until confirmed or exhausted.
 
 ```json
 {"fact": "/self/health", "lt": 10}
@@ -81,7 +85,7 @@ Available comparisons are `eq`, `ne`, `lt`, `lte`, `gt`, `gte` and `exists`; use
 }
 ```
 
-This program obtains its resources through normal game actions. It can still fail when resources are unreachable, the world changes or the server rejects an action. Inspect the failed block's reason, adjust the program or environment and retry. Three consecutive action failures fail the current program leaf. Cancelled actions remain pending.
+This program obtains its resources through normal game actions. It can still fail when resources are unreachable, the world changes or the server rejects an action. Three consecutive action failures fail the current program leaf. A cancelled action can remain pending. A raw operation with an uncertain result, such as a transfer, may block immediately. Check its observed effect before an explicit retry.
 
 ## JavaScript integration
 
@@ -105,4 +109,4 @@ try {
 
 For custom applications, `createAgentProgram({program, skills, scenarioFactory})` exposes a reactor, `recordResult(event, action)` and a snapshot of block states. Attach it through the existing task queue to keep physical results correctly attributed. The scenario factory is required for resource, movement and scenario blocks; `createMinecraftAgent` supplies the normal core controllers automatically.
 
-Programs allow at most 128 blocks, eight nested levels and 60 KB of JSON. Repeats and until loops are limited to 64 iterations. Validation rejects unknown fields and unavailable skills before applying a program. JavaScript exports are editable local applications; the dashboard API accepts program data and never evaluates source strings.
+Programs allow 128 blocks in total, 64 per list and eight nested group levels. Keep a dashboard import within 60,000 UTF-8 bytes. Repeats and until loops are limited to 64 iterations. Validation checks block fields, skill availability and the shape of the arguments object. Each executor checks its own arguments. A successful validation does not establish that a route, recipe or item is available in the world.

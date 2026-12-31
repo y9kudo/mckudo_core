@@ -14,7 +14,7 @@ export function validateScenario(input) {
   if (s.schemaVersion !== 1 || typeof s.name !== 'string' || !s.name.trim() || s.name.length > 80 || !Array.isArray(s.steps) || !s.steps.length || s.steps.length > 64) throw new Error("Scenario: schemaVersion 1, name and 1–64 steps.");
   const ids = new Set();
   for (const step of s.steps) {
-    if (!step || !Object.hasOwn(fields, step.type)) throw new Error(`Unknown type of phase: ${step?.type}.`);
+    if (!step || typeof step.type !== 'string' || !Object.hasOwn(fields, step.type)) throw new Error(`Unknown type of phase: ${step?.type}.`);
     keys(step, ['id', 'type', ...fields[step.type]], `steps.${step.id}`);
     if (typeof step.id !== 'string' || !/^[a-z0-9_-]{1,64}$/.test(step.id) || ids.has(step.id)) throw new Error("The stages must have unique id: a-z, 0-9, _ or -.");
     ids.add(step.id);

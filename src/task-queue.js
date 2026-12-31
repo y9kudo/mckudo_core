@@ -3,7 +3,7 @@ import {jsonCopy, validateCondition} from './config.js';
 import {matches} from './conditions.js';
 import {knownCondition} from './planner.js';
 import {validateScenario} from './scenario.js';
-import {validateAgentProgram, createAgentProgram} from './agent-program.js';
+import {validateAgentProgram, createAgentProgram, adjustTaskPriority} from './agent-program.js';
 
 const safeReplay = action => ['wait','look','navigate','goto'].includes(action?.skill);
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -133,11 +133,12 @@ export function createTaskQueue({tasks = [], skills = [], scenarioFactory, resum
         state.status = decision.action ? 'pending' : 'blocked'; state.reason = String(decision.reason || '').slice(0,500);
         if (decision.action) {
           const base = decision.priority ?? 20, boost = Math.max(-100,Math.min(100,(task.priority || 0)+(task.priorityWhen || []).reduce((n,p)=>n+(satisfied(p.condition,o)?p.boost:0),0)));
-          choices.push({index:i, decision, priority:base>=900?base:Math.max(-1000,Math.min(899,base+boost))});
+          choices.push({index:i, decision, priority:adjustTaskPriority(base,boost)});
         }
       }
       if (!choices.length) return {action:null, reason:states.find(s => s.status === 'failed' || s.status === 'blocked')?.reason || 'All tasks completed.'};
-      choices.sort((a,b) => b.priority - a.priority || ((a.index-lastSelected+definition.length)%definition.length) - ((b.index-lastSelected+definition.length)%definition.length));
+      const distance = index => (index - lastSelected - 1 + definition.length) % definition.length;
+      choices.sort((a,b) => b.priority - a.priority || distance(a.index) - distance(b.index));
       const selected = choices[0]; lastSelected = selected.index; proposed = selected.index;
       return {...selected.decision, priority:selected.priority, ...(definition[selected.index].timeoutMs ? {timeoutMs:definition[selected.index].timeoutMs} : {})};
     }

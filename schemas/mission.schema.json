@@ -13,29 +13,42 @@
     "oneOf": [
       {
         "type":"object", "additionalProperties":false, "required":["swim"],
-        "properties":{"swim":{"type":"object","additionalProperties":false,"required":["x","y","z"],"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"z":{"$ref":"#/$defs/coordinate"}},"description":"Water route OMVectorize cage, Body and air inspection."}}
+        "properties":{"swim":{"type":"object","additionalProperties":false,"required":["x","y","z"],"properties":{"x":{"$ref":"#/$defs/coordinate"},"y":{"$ref":"#/$defs/coordinate"},"z":{"$ref":"#/$defs/coordinate"}},"description":"Swim to a cell, checking body clearance and available air."}}
+      },
+      {
+        "type": "object", "additionalProperties": false, "required": ["nether"],
+        "properties": {
+          "nether": {
+            "type": "object",
+            "description": "Item totals to obtain while already in the Nether. Use each item ID once.",
+            "minProperties": 1,
+            "maxProperties": 32,
+            "propertyNames": { "$ref": "#/$defs/item" },
+            "additionalProperties": { "$ref": "#/$defs/count" }
+          }
+        }
       },
       {
         "type": "object", "additionalProperties": false, "required": ["get"],
         "properties": {
-          "get": { "type": "string", "pattern": "^(?:#[a-z0-9_:.-]+|(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$", "description": "Resources or class: #logs, #stone, birch_log. Count — How much is needed." },
+          "get": { "type": "string", "pattern": "^(?:#[a-z0-9_:.-]+|(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$", "description": "Reach a total for an item such as birch_log or a class such as #logs." },
           "count": { "$ref": "#/$defs/count" }
         }
       },
       {
         "type": "object", "additionalProperties": false, "required": ["craft"],
         "properties": {
-          "craft": { "$ref": "#/$defs/item", "description": "Get a subject that prepares ingredients, tools and stations, for example stone_pickaxe." },
+          "craft": { "$ref": "#/$defs/item", "description": "Reach a total for an exact item such as stone_pickaxe, planning prerequisites as needed." },
           "count": { "$ref": "#/$defs/count" }
         }
       },
       {
         "type": "object", "additionalProperties": false, "required": ["go"],
         "properties": {
-          "go": { "type": "object", "additionalProperties": false, "required": ["x","y","z"], "properties": { "x": { "$ref": "#/$defs/coordinate" }, "y": { "$ref": "#/$defs/coordinate" }, "z": { "$ref": "#/$defs/coordinate" } }, "description": "Leg coordinates in the current measurement. The path counts the core." },
+          "go": { "type": "object", "additionalProperties": false, "required": ["x","y","z"], "properties": { "x": { "$ref": "#/$defs/coordinate" }, "y": { "$ref": "#/$defs/coordinate" }, "z": { "$ref": "#/$defs/coordinate" } }, "description": "Target foot coordinates in the current dimension." },
           "range": { "type": "integer", "minimum": 0, "maximum": 8, "default": 1 },
           "bridge": { "type": "boolean", "default": true, "description": "Allow materials and bridge construction." },
-          "excavate": { "type": "boolean", "default": false, "description": "Allow the clearance of the normal ground with regard to the protection of the structures." }
+          "excavate": { "type": "boolean", "default": false, "description": "Allow clearing permitted terrain along the route." }
         }
       }
     ]

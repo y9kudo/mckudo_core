@@ -4,7 +4,7 @@ import { validateScenario } from './scenario.js';
 /** Compile friendly JSON into the same validated, observable core scenario. */
 export function defineMission(input, { name = "Agent plan" } = {}) {
   const steps = jsonCopy(input, 'mission');
-  if (!Array.isArray(steps) || !steps.length || steps.length > 64) throw new Error("mission: - Tell me about it 1 to 64 Steps in the array [...].");
+  if (!Array.isArray(steps) || !steps.length || steps.length > 64) throw new Error('mission: expected an array of 1 to 64 steps.');
   const item = (value, path, allowClass) => {
     if (typeof value !== 'string' || !(allowClass && /^#[a-z0-9_:.-]+$/.test(value) || /^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(value))) throw new Error(`${path}: requires ID, for example stone_pickaxe${allowClass ? ", or Class #logs" : ''}.`);
     return value.startsWith('#') || value.includes(':') ? value : 'minecraft:' + value;
@@ -19,11 +19,17 @@ export function defineMission(input, { name = "Agent plan" } = {}) {
     if(extra)throw new Error(`${path}.${extra}: unknown field.`);
     if(kind==='nether'){
       if(!step.nether||typeof step.nether!=='object'||Array.isArray(step.nether))throw new Error(`${path}.nether: map of items and quantities.`);
-      return {id,type:'netherResources',targets:Object.fromEntries(Object.entries(step.nether).map(([id,n])=>[item(id,path+'.nether',false),n]))};
+      const targets = {};
+      for (const [key, count] of Object.entries(step.nether)) {
+        const target = item(key, path + '.nether', false);
+        if (Object.hasOwn(targets, target)) throw new Error(`${path}.nether: duplicate item ${target}.`);
+        targets[target] = count;
+      }
+      return { id, type: 'netherResources', targets };
     }
     if(kind==='swim')return {id,type:'swim',position:step.swim};
     if(kind==='go')return {id,type:'navigate',position:step.go,...Object.fromEntries(['range','bridge','excavate'].filter(k=>Object.hasOwn(step,k)).map(k=>[k,step[k]]))};
-    const target=item(step[kind],path+'.'+kind,kind==='get'), count=step.count??1;
+    const target=item(step[kind],path+'.'+kind,kind==='get'), count=step.count===undefined?1:step.count;
     if(!Number.isInteger(count)||count<1||count>4096)throw new Error(`${path}.count: whole number of 1 to 4096.`);
     return {id,type:'resources',targets:{[target]:count}};
   }) });

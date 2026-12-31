@@ -15,9 +15,19 @@ export function tasksToProgram(tasks=[]){
 }
 function validateShape(value){
   if(!value||value.schemaVersion!==1||!Array.isArray(value.nodes)||typeof value.name!=='string')throw new Error('Expected a program with schemaVersion: 1, a name and nodes: [].');
-  if(JSON.stringify(value).length>60000)throw new Error('Program exceeds 60 KB.');
+  if(new TextEncoder().encode(JSON.stringify(value)).byteLength>60000)throw new Error('Program exceeds 60 KB.');
   const ids=new Set();let count=0;
-  const visit=(nodes,depth)=>{if(!Array.isArray(nodes)||nodes.length>64||depth>8)throw new Error('Program nesting is limited to 8 levels and 64 blocks per group.');for(const node of nodes){if(++count>128||!node||!Object.hasOwn(titles,node.type)||typeof node.id!=='string'||ids.has(node.id))throw new Error('Use at most 128 blocks, known types and unique IDs.');ids.add(node.id);for(const key of nested(node))visit(node[key]||[],depth+1);}};
+  const visit=(nodes,depth)=>{
+    if(!Array.isArray(nodes)||nodes.length>64||depth>8)throw new Error('Use lists with up to 64 blocks and 8 nested levels.');
+    for(const node of nodes){
+      if(++count>128||!node||typeof node.type!=='string'||!Object.hasOwn(titles,node.type)||typeof node.id!=='string'||ids.has(node.id))throw new Error('Use at most 128 blocks, known types and unique IDs.');
+      ids.add(node.id);
+      for(const key of nested(node)){
+        if(key==='else'&&node.else===undefined)continue;
+        visit(node[key],depth+1);
+      }
+    }
+  };
   visit(value.nodes,0);
 }
 export function programSource(program){if(Array.isArray(program))throw new Error('Export dependency queues as JSON and run them with createAgentManager.');return `import { createMinecraftAgent } from 'overmindmc';\n\nconst agent = createMinecraftAgent({\n  name: 'Atlas', worldId: 'my-survival-world',\n  connection: { host: '127.0.0.1', port: 25565, version: '1.21.1', auth: 'offline' }\n});\n\nconst program = ${JSON.stringify(program,null,2)};\n\ntry {\n  await agent.runProgram(program, { timeoutMs: 1800000 });\n} finally {\n  await agent.close();\n}\n`;}
@@ -53,8 +63,12 @@ export class ProgramBuilder {
   move(id,targetId,position='before',branch){
     const source=this.find(id),target=targetId?this.find(targetId):null;if(!source||id===targetId)return;
     const contains=node=>node.id===targetId||nested(node).some(key=>(node[key]||[]).some(contains));if(target&&contains(source.node))throw new Error('A block cannot contain itself.');
+    // Validate the destination before removing the source. Imported if blocks
+    // may omit the otherwise branch until the first block is dropped there.
+    const key=branch??(target&&nested(target.node)[0]);
+    if(position==='inside'&&(!target||!nested(target.node).includes(key)))throw new Error('Choose a valid block branch.');
     const value=source.node;source.nodes.splice(source.index,1);
-    if(position==='inside'&&target){target.node[branch||nested(target.node)[0]].push(value);}else if(target){const next=this.find(targetId);next.nodes.splice(next.index+(position==='after'?1:0),0,value);}else this.value.nodes.push(value);
+    if(position==='inside'){(target.node[key]??=[]).push(value);}else if(target){const next=this.find(targetId);next.nodes.splice(next.index+(position==='after'?1:0),0,value);}else this.value.nodes.push(value);
     this.selected=id;this.changed();
   }
   render(){
@@ -86,13 +100,35 @@ export class ProgramBuilder {
     const select=(title,values,value,onChange)=>{const label=element('label',title),input=element('select');for(const [id,text]of values){const option=element('option',text);option.value=id;input.append(option);}input.value=value;input.onchange=()=>{onChange(input.value);this.changed();};label.append(input);this.inspector.append(label);return input;};
     field('Label',node.title||'',value=>node.title=value);
     if(node.type==='resources'){
-      for(const [item,count]of Object.entries(node.targets||{})){const line=element('div',undefined,'resource-row'),name=element('input'),amount=element('input'),remove=element('button','×');name.value=item;name.setAttribute('aria-label','Item or class');name.setAttribute('list',this.choices.id);name.placeholder='Search items or choose a class';amount.type='number';amount.min='1';amount.max='4096';amount.value=count;amount.setAttribute('aria-label','Required count');name.onchange=()=>{const targets={...node.targets};delete targets[item];targets[name.value]=count;node.targets=targets;this.changed();};amount.onchange=()=>{node.targets[item]=Number(amount.value);this.changed();};remove.onclick=()=>{delete node.targets[item];this.changed();};line.append(name,amount,remove);this.inspector.append(line);}
-      const add=element('button','+ Resource');add.onclick=()=>{node.targets['minecraft:stone_pickaxe']=1;this.changed();};this.inspector.append(add,element('p','Use #logs for any tree species, or minecraft:iron_pickaxe for an exact item. The core plans prerequisites.','muted'));
+      for(const [item,count]of Object.entries(node.targets||{})){
+        const line=element('div',undefined,'resource-row'),name=element('input'),amount=element('input'),remove=element('button','×');
+        name.value=item;name.setAttribute('aria-label','Item or class');name.setAttribute('list',this.choices.id);name.placeholder='Search items or choose a class';
+        amount.type='number';amount.min='1';amount.max='4096';amount.value=count;amount.setAttribute('aria-label','Required count');
+        name.onchange=()=>{
+          const next=name.value.trim();
+          if(!next||next!==item&&Object.hasOwn(node.targets,next)){
+            name.value=item;this.onMessage(next?'This resource is already listed. Edit its count instead.':'Choose an item or class.');return;
+          }
+          const targets={...node.targets};delete targets[item];
+          node.targets={...targets,[next]:count};this.changed();
+        };
+        amount.onchange=()=>{node.targets[item]=Number(amount.value);this.changed();};
+        remove.onclick=()=>{delete node.targets[item];this.changed();};
+        line.append(name,amount,remove);this.inspector.append(line);
+      }
+      const add=element('button','+ Resource');
+      add.onclick=()=>{
+        node.targets??={};
+        if(Object.hasOwn(node.targets,''))return this.onMessage('Choose an item for the empty row first.');
+        if(Object.keys(node.targets).length>=32)return this.onMessage('A resource block accepts up to 32 targets.');
+        node.targets['']=1;this.changed();
+      };
+      this.inspector.append(add,element('p','Use #logs for any tree species, or minecraft:iron_pickaxe for an exact item. The core plans prerequisites.','muted'));
     }
     if(node.type==='navigate'){
       for(const axis of ['x','y','z'])field(axis.toUpperCase(),node.position?.[axis],value=>{node.position||={};node.position[axis]=value;},'number');
       field('Arrival range',node.range??1,value=>node.range=value,'number');
-      for(const [key,title]of [['bridge','Allow bridges'],['excavate','Allow excavation under protection rules']]){const label=element('label',title,'check'),input=element('input');input.type='checkbox';input.checked=Boolean(node[key]);input.onchange=()=>{node[key]=input.checked;this.changed();};label.prepend(input);this.inspector.append(label);}
+      for(const [key,title]of [['bridge','Allow bridges'],['excavate','Allow excavation under protection rules']]){const label=element('label',title,'check'),input=element('input');input.type='checkbox';input.checked=node[key]??(key==='bridge');input.onchange=()=>{node[key]=input.checked;this.changed();};label.prepend(input);this.inspector.append(label);}
       this.inspector.append(element('p','You can also pick a block in the 3D preview and add a waypoint.','muted'));
     }
     if(node.type==='action'){
