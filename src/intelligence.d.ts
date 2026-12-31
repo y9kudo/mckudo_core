@@ -59,7 +59,9 @@ export declare function createGoalStack(options?:{capacity?:number;clock?:()=>nu
 export interface HTNTask {name:string;args?:unknown}
 export declare function createHTNPlanner<S>(options?:{primitives?:Record<string,{applicable:(state:S,args:unknown)=>boolean;apply:(state:S,args:unknown)=>S;action:(state:S,args:unknown)=>SkillAction}>;methods?:Record<string,{applicable:(state:S,args:unknown)=>boolean;tasks:(state:S,args:unknown)=>HTNTask[]}[]>;maxNodes?:number;maxDepth?:number;maxPlan?:number}):{plan(tasks:HTNTask[],initial:S,options?:{signal?:AbortSignal}):{status:'planned'|'budget'|'blocked';actions:SkillAction[];state?:S;visited:number}};
 export declare function createMCTSPlanner<S,A>(options:{model:{actions:(state:S)=>A[];step:(state:S,action:A)=>{state:S;reward:number};terminal:(state:S)=>boolean};iterations?:number;horizon?:number;budgetMs?:number;gamma?:number;exploration?:number;seed?:number;clock?:()=>number}):{plan(initial:S,options?:{signal?:AbortSignal}):{status:'planned'|'blocked';action:A|null;iterations:number;elapsedMs:number;choices:{action:A;visits:number;value:number}[]}};
-export type LLMRequest=(input:{prompt:string;signal:AbortSignal})=>Promise<string>;
+export {createGameAdvisor} from '../overmindmc.js';
+export type AdvisorImage={mediaType:'image/png'|'image/jpeg';data:Uint8Array};
+export type LLMRequest=(input:{prompt:string;signal:AbortSignal;instruction?:string;image?:AdvisorImage})=>Promise<string>;
 export declare function createLLMProvider(options:{provider:'openai'|'anthropic'|'local';model:string;apiKey?:string;baseURL?:string;fetch?:typeof globalThis.fetch;maxTokens?:number}):LLMRequest;
 export interface ProposedPlan {actions:SkillAction[];reason:string}
 export declare function createLLMPlanner(options:{request:LLMRequest;skills:string[];validateAction:(action:SkillAction)=>boolean;fallback?:(goal:string,observation:unknown)=>ProposedPlan|Promise<ProposedPlan>;maxCalls?:number;timeoutMs?:number;maxActions?:number}):{plan(goal:string,observation:unknown,options?:{signal?:AbortSignal}):Promise<ProposedPlan&{source:'llm'|'fallback'}>;snapshot():{calls:number;failures:number;maxCalls:number;busy:boolean}};

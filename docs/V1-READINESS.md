@@ -1,6 +1,6 @@
 # Arthas release acceptance
 
-Target release: **1.0.0-Arthas**. The currently published package is **1.0.0-Arthas-beta1**. A new stable release has not been declared.
+**1.0.0-Arthas-beta4** is a prerelease. The stable milestone remains open.
 
 ## Acceptance criteria
 
@@ -17,8 +17,8 @@ Target release: **1.0.0-Arthas**. The currently published package is **1.0.0-Art
 
 ## Current engineering work
 
-The release preparation adds multi-goal spatial search, causal filtering for larger symbolic domains, section-scoped world invalidation, cached blocked-search results, observed home corridors and safe local ascent recovery. The local expedition monitor exposes campaign progress without creating another Minecraft connection.
+The current build adds first-person vision, bounded model advice, route lookahead, stratified experience replay, survival recovery and an explicit [42-release Java test matrix](VERSIONS.md). Local trials exercise empty-inventory progression and a separate End combat fixture. The latter starts with supplied gear and direct access to the End. Its outcome cannot satisfy the full campaign requirement.
 
-These changes do not constitute proof of autonomous completion. The ongoing local campaign has a durable private journal so encountered failures can be fixed and investigated. Once a fixed build completes the acceptance run, review its evidence and rerun the package/CI gates before assigning the stable release name.
+The local campaign journal records build fingerprints, inventory and equipment at spawn, server evidence, deaths and resumes. A run that changes builds or receives assistance is diagnostic. Only a verified end-to-end run on a fixed build can close the campaign gate. Review the evidence and rerun package and CI checks before applying the stable version.
 
 [Planning architecture](PLANNING.md) · [Application example](FULL-EXPEDITION.md) · [Quality policy and contributor checks](QUALITY.md).

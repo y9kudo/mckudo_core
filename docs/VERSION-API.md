@@ -43,7 +43,9 @@ const registry = api.loadRegistry();
 
 The installed transport declares 30 protocol families from Java 1.7 through 26.1, including 1.16.5, 1.18.2, 1.19.4, 1.20.4 and 1.21.1. Patch releases with the same known protocol can share a transport. Future releases are not silently assigned an older codec.
 
-Automated tests serialize and deserialize normalized movement through every one of those 30 codecs. Native high-level actions currently use the 1.21/1.21.1 profiles; the live trial is on 1.21.1. Other families have a low-level transport/catalog API and require a complete action profile before being advertised as full agent support. The separately supplied 26.3 profile remains experimental.
+Automated tests serialize and deserialize normalized movement through all 30 installed codecs. Both native high-level profiles, Java 1.21 and 1.21.1, also passed local gameplay tests. A [separate compatibility matrix](VERSIONS.md) records 40 additional releases reached through an explicit ViaProxy 3.5.1 listener. The experimental direct 26.3 profile is separate from the tested translated route.
+
+Use `JAVA_RELEASES` for the exact tested server IDs and `JAVA_RELEASE_PROTOCOLS` to check their protocols. The `verifiedRoute` field identifies the tested connection method. When passing `viaProxy: {port: 25568}`, keep `version`, `host` and `port` set to the actual backend. OMConnect uses a separate 1.21.1 wire connection to 127.0.0.1. Translated routes require offline mode and exclude Realms. The [trial records](java-compatibility.json) describe what was exercised in each world.
 
 ## Detect the server version
 

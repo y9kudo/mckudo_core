@@ -5,6 +5,7 @@ import { createAgentManager } from './agent-manager.js';
 import {createTelemetry} from './platform/monitoring.js';
 import {createDashboardTextures} from './dashboard-textures.js';
 import {OVERMIND} from './identity.js';
+import {eyeFrameMap} from './eye-camera.js';
 
 /** Local dashboard. No shell commands, arbitrary file access or remote bind option. */
 export async function startDashboard({ port = 4180, manager = createAgentManager(), telemetry=createTelemetry(),textureArchive,textures=createDashboardTextures() } = {}) {
@@ -32,6 +33,14 @@ export async function startDashboard({ port = 4180, manager = createAgentManager
         if(!/^block\/[a-z0-9_/-]+$/.test(id))return json(res,404,{error:'Unknown texture.'});
         const texture=textures.texture(id);if(!texture)return json(res,404,{error:'Texture is not loaded.'});
         res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, max-age=3600'});return res.end(texture.bytes);
+      }
+      if(req.method==='GET'&&path==='/api/eyes'){
+        const query=new URL(req.url,origin).searchParams;
+        const frame=manager.eyeFrame(query.get('name'),{width:97,height:55,range:24});
+        if(frame.status!=='ready')return json(res,200,{status:'waiting'});
+        const distances=Buffer.alloc(frame.depth.length);
+        for(let i=0;i<distances.length;i++)distances[i]=frame.labels[i]===0?0:Math.round(255*(1-frame.depth[i]/frame.summary.range));
+        return json(res,200,{status:'ready',summary:frame.summary,map:eyeFrameMap(frame),color:Buffer.from(frame.color).toString('base64'),depth:distances.toString('base64')});
       }
       if(req.method==='GET'&&path==='/api/vision3d'){
         const query=new URL(req.url,origin).searchParams;

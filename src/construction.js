@@ -49,7 +49,10 @@ export function findGroundShelterSite({near,getBlock,width=3,depth=4,height=3,ra
       // Traversable grass/flowers are not empty construction cells.
       for(let y=0;y<=height&&clear;y++)if(!['air','cave_air','void_air'].includes((getBlock({...p,y:p.y+y})?.name||'').replace(/^minecraft:/,'')))clear=false;
     }
-    if(clear)return origin;
+    // A roofed shelter needs a clear route through the front door.
+    const step={x:origin.x+Math.floor(width/2),y:origin.y,z:origin.z-1};
+    if(clear&&isFullBlock(getBlock({...step,y:step.y-1}))&&
+      isAir(getBlock(step))&&isAir(getBlock({...step,y:step.y+1})))return origin;
   }
   return null;
 }

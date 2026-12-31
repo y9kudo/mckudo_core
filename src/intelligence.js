@@ -13,6 +13,7 @@ export {trainCurriculum,curriculumEnvironment} from './learning/training.js';
 export {createPolicyRunner} from './learning/runner.js';
 export {createGoalStack,createHTNPlanner,createMCTSPlanner} from './planning/search.js';
 export {createLLMProvider,createLLMPlanner} from './planning/llm.js';
+export {createGameAdvisor} from './planning/game-advisor.js';
 export {openWorldStore} from './platform/world-store.js';
 export {createReplayWriter,readReplay,trainOffline} from './platform/replay.js';
 export {createTelemetry,createWatchdog,createRecoveryPolicy} from './platform/monitoring.js';

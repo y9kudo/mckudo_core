@@ -66,6 +66,33 @@ test('a known buried vein stops the descent at its observed elevation',()=>{
   assert.equal(a.skill,'navigate');
   assert.deepEqual([a.args.x,a.args.y,a.args.z],[1,-5,0]);
 });
+test('an exposed face below a ledge is approached by a supported step even inside five blocks',()=>{
+  // The camera is 4.69 blocks from this face. A pocket of air behind the
+  // floor must not trigger a long walk to a disconnected lower gallery.
+  const open=new Set(['0,-5,0','0,-4,0','2,-7,1','2,-6,1']);
+  const observe=shaft(new Set(['2,-8,1']),open);
+  for(const y of [-4,-5,-6]){
+    const action=observe();
+    assert.equal(action.skill,'dig');
+    assert.equal(action.args.block,'minecraft:deepslate');
+    assert.deepEqual([action.args.x,action.args.y,action.args.z],[1,y,0]);
+    open.add([1,y,0].join(','));
+  }
+  const step=observe();
+  assert.equal(step.skill,'navigate');
+  assert.deepEqual([step.args.x,step.args.y,step.args.z],[1,-6,0]);
+});
+test('an exposed vein in a disconnected gallery gets a supported approach before a dig request',()=>{
+  const open=new Set(['0,-5,0','0,-4,0','11,-8,0','11,-7,0']);
+  const observe=shaft(new Set(['12,-8,0']),open);
+  const head=observe();
+  assert.equal(head.skill,'dig');
+  assert.equal(head.args.block,'minecraft:deepslate');
+  assert.deepEqual([head.args.x,head.args.y,head.args.z],[1,-4,0]);
+  open.add('1,-4,0');
+  const foot=observe();
+  assert.deepEqual([foot.args.x,foot.args.y,foot.args.z],[1,-5,0]);
+});
 test('a planned deep trip packs visible wood for a portable table and sticks, then leaves',()=>{
   const oak={x:1,y:64,z:1};
   const client={registry,world:{blockAt:p=>({...registry.blocksByName[p.x===1&&p.y===64&&p.z===1?'oak_log':p.y<64?'stone':'air'],position:p})}};

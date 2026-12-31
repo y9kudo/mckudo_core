@@ -25,6 +25,7 @@ export {createWorkScheduler} from './src/scheduler.js';
 export {WorldRecipeBook} from './src/recipes.js';
 export {traceVisibility} from './src/visibility.js';
 export {OMProtection, isStructureBlock} from './src/protection.js';
+export {JAVA_RELEASES,JAVA_RELEASE_PROTOCOLS,resolveJavaRoute,viaProxyArgs,localJavaServerProperties} from './src/java-route.js';
 export {versionSupport,listVersionSupport,discoverOfficialJavaVersions,inspectOfficialJavaVersion,OFFICIAL_VERSION_MANIFEST,NATIVE_VERSIONS} from './src/versions.js';
 export {createVersionAPI,registerVersionProfile,resolveVersionProfile,detectServerVersion,normalizeSlot} from './src/version-api.js';
 export {createVanillaCompatibilityProfile} from './src/vanilla-profile.js';

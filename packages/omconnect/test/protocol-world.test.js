@@ -4,6 +4,27 @@ import minecraftData from 'minecraft-data';
 import { recipeProtocol } from '../src/protocol-compat.js';
 import { OMWorld } from '../src/world.js';
 
+test('protocol 767 potion equipment ends after its effects and leaves the next slot intact',()=>{
+  const registry=minecraftData('1.21.1'),before=JSON.stringify(registry.protocol);
+  const {parser,serializer,outbound}=recipeProtocol(registry);
+  for(const [hex,count] of [['5b010001e60701001f01060000',1],['5b018001e60701001f010600000100',2]]){
+    const wire=Buffer.from(hex,'hex');
+    const {data,metadata}=parser.parsePacketBuffer(wire);
+    assert.equal(metadata.size,wire.length);
+    assert.equal(data.name,'entity_equipment');
+    assert.equal(data.params.equipments.length,count);
+    const {item}=data.params.equipments[0];
+    assert.equal(registry.items[item.itemId].name,'potion');
+    assert.equal(item.components[0].data.potionId,6);
+    assert.deepEqual(item.components[0].data.customEffects,[]);
+    assert.deepEqual(serializer.createPacketBuffer(data),Buffer.from(hex,'hex'));
+    assert.equal(outbound.createPacketBuffer({name:'set_creative_slot',params:{slot:36,item}}).toString('hex'),
+      '32002401e60701001f01060000');
+  }
+  assert.equal(JSON.stringify(registry.protocol),before);
+  assert.throws(()=>parser.parsePacketBuffer(Buffer.from('5b010001e60701001f010600','hex')));
+});
+
 test('world resource queries reuse authoritative section states and invalidate the edited chunk',async()=>{
   const registry=minecraftData('1.21.1'),world=new OMWorld(registry),position={x:.5,y:64,z:.5};
   const column=new world.Chunk({minY:-64,worldHeight:384});world.columns.set('0,0',column);column.setBlockStateId({x:3,y:64,z:0},registry.blocksByName.birch_log.defaultState);

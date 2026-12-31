@@ -56,6 +56,18 @@ export async function executeCollect(c, args, signal, { navigate }) {
           try { await navigate(c, { ...target, range: 0, bridge: false, maxDrop: 2 }, AbortSignal.any([signal, picked.signal, AbortSignal.timeout(budget)])); }
           catch { signal.throwIfAborted(); rejected.add(targetKey); }
           if (gained() > 0) return confirmed();
+        // A newly broken log can still be under its pickup delay when we
+        // arrive. Walking on to the next stand immediately loses the drop.
+        const p=c.state.position,q=drop.position;
+        if(!rejected.has(targetKey)&&Math.hypot(p.x-q.x,p.z-q.z)<=1.18&&q.y>=p.y-.4&&q.y<=p.y+1.9){
+          c.stopMovement();
+          const wait=Math.min(550,until-Date.now());
+          if(wait>0){
+            try{await delay(wait,undefined,{signal:AbortSignal.any([picked.signal,signal])});}
+            catch(error){signal.throwIfAborted();if(!picked.signal.aborted)throw error;}
+          }
+          if(gained()>0)return confirmed();
+        }
           // The first path can be temporarily occupied or can stop short of
           // pickup range. Do not let it starve the remaining valid approaches.
           rejected.add(targetKey);

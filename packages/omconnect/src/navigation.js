@@ -1,4 +1,5 @@
 import {assessFall} from './fall.js';
+import {soulSandOffset} from './ground-height.js';
 import { navigationScheduler } from './scheduler.js';
 import { blockEvidenceValue, OMActionError } from './failures.js';
 import {volumeClearance} from './traversal.js';
@@ -10,15 +11,21 @@ export const isAir = b => Boolean(b && (['air', 'cave_air', 'void_air', 'minecra
   b.boundingBox === 'empty' && Array.isArray(b.shapes) && b.shapes.length === 0 && !/(?:^|:)(?:water|lava|bubble_column|fire|soul_fire|cobweb|nether_portal|end_portal|sweet_berry_bush|wither_rose|powder_snow)$/.test(b.name || b.id)));
 export const isHazard = b => b && /(?:^|:)(?:lava|water|fire|soul_fire|cactus|magma_block|powder_snow|sweet_berry_bush|wither_rose)$/.test(b.name || b.id);
 export const isFullBlock = b => Boolean(b && !isHazard(b) && b.boundingBox === 'block' && (!b.shapes || b.shapes.some(s => s.length === 6 && s.every((v, i) => v === (i < 3 ? 0 : 1)))));
+// Octile paths can be equal up to rounding from a different order of diagonal moves.
+// Resolve those ties by distance left, then insertion order, in both sync and async A*.
+const before = (a,b) => a.score<b.score || a.score===b.score && (a.h<b.h || a.h===b.h && a.order<b.order);
+const closer = (a,b) => a.h<b.h || a.h===b.h && before(a,b);
 class Heap {
+  constructor(less=before){this.less=less;}
   values = [];
-  push(v) { const a = this.values; a.push(v); let i = a.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (a[p].f <= v.f) break; a[i] = a[p]; i = p; } a[i] = v; }
-  pop() { const a = this.values, result = a[0], last = a.pop(); if (a.length) { let i = 0; while (i * 2 + 1 < a.length) { let j = i * 2 + 1; if (j + 1 < a.length && a[j + 1].f < a[j].f) j++; if (a[j].f >= last.f) break; a[i] = a[j]; i = j; } a[i] = last; } return result; }
+  push(v) { const a = this.values; a.push(v); let i = a.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (!this.less(v,a[p])) break; a[i] = a[p]; i = p; } a[i] = v; }
+  pop() { const a = this.values, result = a[0], last = a.pop(); if (a.length) { let i = 0; while (i * 2 + 1 < a.length) { let j = i * 2 + 1; if (j + 1 < a.length && this.less(a[j+1],a[j])) j++; if (!this.less(a[j],last)) break; a[i] = a[j]; i = j; } a[i] = last; } return result; }
 }
 
 /** Bounded A* on observed voxels. Each node is a feet position; unknown space is never air. */
-function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, edgeCost = () => 0, range = 0, maxNodes = 12000, maxDistance = 128, maxDrop = 3, fallPolicy = {}, bridgeBudget = 0, bridgeBlock = 'minecraft:cobblestone', canDig = () => false, canPlace = () => true, allowPartial = false, signal }) {
+function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, edgeCost = () => 0, range = 0, maxNodes = 12000, maxDistance = 128, maxDrop = 3, fallPolicy = {}, bridgeBudget = 0, bridgeBlock = 'minecraft:cobblestone', canDig = () => false, canPlace = () => true, allowPartial = false, adaptive = false, signal }) {
   signal?.throwIfAborted();
+  if(typeof adaptive!=='boolean')throw new TypeError('adaptive must be boolean.');
   if (!point(start) || !point(goal) || typeof getBlock !== 'function' || typeof canDig !== 'function' || typeof canPlace !== 'function') throw new Error("Route: integers are required start/goal and getBlock/canDig/canPlace.");
   if(goals!==undefined&&(!Array.isArray(goals)||!goals.length||goals.length>128||goals.some(p=>!point(p))))throw new Error('Route goals: 1–128 integer positions.');
   const destinations=goals?[...new Map(goals.map(p=>[key(p),{...p}])).values()]:[goal];
@@ -43,15 +50,38 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
     if (neighbors.some(q => { const v = read(q); return !v || isHazard(v) || /(?:sand|gravel|concrete_powder|anvil|dripstone)$/.test(v.name || v.id); })) return null;
     steps.push({ kind: 'dig', position: cell, expected: b.name || b.id }); change(cell,emptyBlock); excavated++; return 5 + Math.max(0, b.hardness || 0);
   };
-  if (!air(start) || !air({ ...start, y: start.y + 1 }) || !isFullBlock(read({ ...start, y: start.y - 1 })) || !volumeClearance({position:{x:start.x+.5,y:start.y,z:start.z+.5},getBlock:read}).clear) return {
+  // The server can place the player inside the destination opening. Only
+  // the start volume gets this exception. Successors still exclude portals.
+  const head={...start,y:start.y+1},base={...start,y:start.y-1};
+  const matches=(p,name)=>{const b=read(p),id=b?.name||b?.id;return id===name||id==='minecraft:'+name;};
+  const arrival=matches(start,'nether_portal')&&matches(head,'nether_portal')&&matches(base,'obsidian');
+  if ((!arrival&&(!air(start)||!air(head))) || !(isFullBlock(read(base))||soulSandOffset(read(base))) || !volumeClearance({position:{x:start.x+.5,y:start.y,z:start.z+.5},getBlock:read}).clear) return {
     status: 'blocked', reason: "Start cell is not confirmed clear and supported.", steps: [], visited: 0, unknown: [...unknown.values()],
     failure: { code: 'START_UNSUPPORTED', evidence: { complete: unknown.size === 0,
       facts: { position: key(start), navigationMode: 'ground', ...Object.fromEntries([...cache].map(([cell, block]) => ['block:' + cell, blockEvidenceValue(block)])) } } }
   };
-  const distance = p => Math.min(...destinations.map(g=>Math.max(Math.abs(p.x-g.x),Math.abs(p.y-g.y),Math.abs(p.z-g.z))));
-  const heuristic = p => {let best=Infinity;for(const g of destinations){const dx=Math.max(0,Math.abs(p.x-g.x)-range),dz=Math.max(0,Math.abs(p.z-g.z)-range);best=Math.min(best,Math.max(dx,dz)+(Math.SQRT2-1)*Math.min(dx,dz)+Math.max(0,Math.abs(p.y-g.y)-range)*.3);}return best;};
-  const open = new Heap(), best = new Map(), first = { p: { ...start }, g: 0, f: heuristic(start), used: 0, damage:0, edits:null, excavated:0, parent: null, steps: [] };
-  open.push(first); best.set(stateKey(start,0,0,null,0), 0); let visited = 0;
+  const heuristic = p => {
+    let estimate=Infinity;
+    for(const g of destinations){
+      const dx=Math.max(0,Math.abs(p.x-g.x)-range),dz=Math.max(0,Math.abs(p.z-g.z)-range);
+      const dy=Math.max(0,Math.abs(p.y-g.y)-range);
+      const horizontal=Math.max(dx,dz)+(Math.SQRT2-1)*Math.min(dx,dz);
+      // Jumps climb one cell. Every descent needs at least one horizontal step.
+      const verticalMoves=p.y<g.y?dy:Math.ceil(dy/maxDrop);
+      estimate=Math.min(estimate,Math.max(horizontal,verticalMoves)+dy*.3);
+    }
+    return estimate;
+  };
+  const open=new Heap(), progress=adaptive?new Heap(closer):null, best=new Map();
+  let order=0,visited=0,incumbent=null;
+  const enqueue = node=>{
+    node.h=heuristic(node.p);node.f=node.g+node.h;
+    node.score=Math.round(node.f*1e8);node.order=order++;
+    open.push(node);progress?.push(node);
+    return node;
+  };
+  const first=enqueue({p:{...start},g:0,used:0,damage:0,edits:null,excavated:0,parent:null,steps:[]});
+  best.set(stateKey(start,0,0,null,0), 0);
   let partial = null;
   const finish = (node, isPartial = false) => {
     const sections = []; let cursor = node; while (cursor.parent) { sections.push(cursor.steps); cursor = cursor.parent; }
@@ -62,9 +92,20 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
   while (open.values.length && visited < maxNodes) {
     yield visited;
     signal?.throwIfAborted();
-    const node = open.pop(); if (node.g !== best.get(stateKey(node.p,node.used,node.damage,node.edits,node.excavated))) continue; visited++;
-    if (distance(node.p) <= range) return finish(node);
-    if (allowPartial && heuristic(node.p) <= first.f - 2 && (!partial || heuristic(node.p)+node.g*.1 < heuristic(partial.p)+partial.g*.1)) partial=node;
+    // One in five expansions can find a complete fallback through expensive terrain.
+    // Both queues use the same collision model, edited voxels, costs and node budget.
+    const seek=progress?.values.length && !incumbent && visited%5===4;
+    const node=seek?progress.pop():open.pop();
+    if(node.expanded||node.g!==best.get(stateKey(node.p,node.used,node.damage,node.edits,node.excavated)))continue;
+    if(!seek&&incumbent&&node.f>=incumbent.g-1e-9)return finish(incumbent);
+    node.expanded=true;
+    visited++;
+    if(node.h===0){
+      if(!seek)return finish(node);
+      incumbent=node;
+      continue;
+    }
+    if (allowPartial && node.h <= first.h - 2 && (!partial || node.h+node.g*.1 < partial.h+partial.g*.1)) partial=node;
     for (const [dx, dz] of directions) for (const dy of dx && dz ? [0] : heights) {
       changes = node.edits; copied = false; excavated = node.excavated;
       const p = { x: node.p.x + dx, y: node.p.y + dy, z: node.p.z + dz };
@@ -86,22 +127,24 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
         if (extra === null) { safe = false; break; } cost += extra;
       }
       if (!safe) continue;
-      if (!isFullBlock(read(floor))) {
+      const offset=soulSandOffset(read(floor));
+      if (!isFullBlock(read(floor))&&!offset) {
         if (dy !== 0 || !isAir(read(floor)) || used >= bridgeBudget || !canPlace(floor)) continue;
         steps.push({ kind: 'bridge', position: floor, block: bridgeBlock }); used++; cost += 8;
         change(floor,{name:bridgeBlock,boundingBox:'block',shapes:[[0,0,0,1,1,1]],diggable:false});
       }
       let fall,damage=node.damage;
-      if(dy<0){fall=assessFall({...fallPolicy,height:-dy,health:(fallPolicy.health??20)-damage,landing:read(floor)});if(!fall.allowed)continue;damage+=fall.estimatedDamage;cost+=fall.estimatedDamage*4;}
+      if(dy<0){fall=assessFall({...fallPolicy,height:-dy+offset,health:(fallPolicy.health??20)-damage,landing:read(floor)});if(!fall.allowed)continue;damage+=fall.estimatedDamage;cost+=fall.estimatedDamage*4;}
       steps.push({ kind: dy === 1 ? 'jump' : dy < 0 ? 'drop' : 'walk', position: p,...(fall?{fall}: {}) });
       const learned=edgeCost(node.p,p,steps.at(-1).kind);
       if(!Number.isFinite(learned)||learned<0||learned>1000)throw new Error("edgeCost must return the number 0–1000.");
       cost+=learned;
       const g = node.g + cost, id = stateKey(p,used,damage,changes,excavated);
-      if (g >= (best.get(id) ?? Infinity)) continue;
-      best.set(id, g); open.push({ p, g, f: g + heuristic(p), used, damage, edits:changes, excavated, parent: node, steps });
+      if (g >= (best.get(id) ?? Infinity)-1e-9 || incumbent && g>=incumbent.g) continue;
+      best.set(id, g); enqueue({ p, g, used, damage, edits:changes, excavated, parent: node, steps });
     }
   }
+  if (incumbent) return {...finish(incumbent),budgetFallback:visited>=maxNodes};
   if (partial) return finish(partial, true);
   return { status: 'blocked', reason: visited >= maxNodes ? "The route search budget has been exhausted." : "No route through observed terrain under the current rules.", steps: [], visited, unknown: [...unknown.values()], failure: {code: visited >= maxNodes ? 'SEARCH_BUDGET' : 'NO_PATH'} };
 }

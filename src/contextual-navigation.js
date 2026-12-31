@@ -1,3 +1,5 @@
+import {learnOutcome,replayDistance} from './learning/outcome-replay.js';
+
 const INPUTS = 24, HIDDEN = 16, OUTPUTS = 3, MAX_REPLAY = 256;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const sigmoid = x => 1 / (1 + Math.exp(-clamp(x, -20, 20)));
@@ -5,7 +7,7 @@ const finite = (a, length, max = 1000) => Array.isArray(a) && a.length === lengt
 
 /** Context-conditioned failure/time/damage estimates, learned only from observed outcomes. */
 export function createContextualNavigation({ learningRate = .025, memory } = {}) {
-  let seed = 81371, samples = 0, updates = 0, loss = 0, cursor = 0;
+  let seed = 81371, samples = 0, updates = 0, loss = 0;
   const random = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
   let w = Array.from({ length: HIDDEN }, () => Array.from({ length: INPUTS }, () => (random() - .5) * .3)), b = Array(HIDDEN).fill(0);
   let v = Array.from({ length: OUTPUTS }, () => Array.from({ length: HIDDEN }, () => (random() - .5) * .3)), bias = [-1, -.5, -2];
@@ -42,16 +44,16 @@ export function createContextualNavigation({ learningRate = .025, memory } = {})
       const damaged = Number.isFinite(event.health) && Number.isFinite(event.healthAfter) && !event.damageEstimated;
       const sample = { x, y: [Number(event.outcome === 'failure'), timed ? clamp(Math.log1p(event.durationMs) / Math.log1p(120000)) : 0, damaged ? clamp((event.health - event.healthAfter) / 20) : 0], mask: [true, timed, damaged] };
       sample.mask.forEach((active, i) => { if (active) counters[i]++; });
-      replay.push(sample); if (replay.length > MAX_REPLAY) replay.shift(); samples++;
-      train(sample); for (let i = 0; i < Math.min(8, replay.length); i++) train(replay[cursor++ % replay.length]); predictions.clear(); return true;
+      samples++;
+      learnOutcome(replay,sample,samples,MAX_REPLAY,8,train); predictions.clear(); return true;
     },
     assess(legacy, context) {
       const x = encode(legacy, context), id = x.join(',');
       if (!predictions.has(id)) {
         const out = forward(x).out;
-        let nearest = 1;
-        // A bounded recent subset gates out-of-distribution estimates; this is not a calibrated confidence interval.
-        for (const s of replay.slice(-64)) nearest = Math.min(nearest, Math.sqrt(s.x.reduce((n, v, i) => n + (v - x[i]) ** 2, 0) / INPUTS));
+        const nearest = replayDistance(replay,x);
+        // Distance estimates uncertainty on unfamiliar inputs.
+
         predictions.set(id, { out, nearest }); if (predictions.size > 256) predictions.delete(predictions.keys().next().value);
       }
       const { out, nearest } = predictions.get(id), uncertainty = Math.max(16 / (16 + samples), clamp(nearest * 3));

@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createNeedsReactor} from '../src/needs.js';
 
+test('urgent hunger permits a conservative search for a distant herd without attacking it',()=>{
+  const entity={name:'cow',id:'7',position:{x:55.8,y:66,z:3},visible:null,visibilityReason:'distance'};
+  const o={dimension:'minecraft:overworld',self:{health:9,food:7,onGround:true,position:{x:0,y:65,z:0}},
+    inventory:{},entities:[entity]};
+  const r=createNeedsReactor();
+  assert.deepEqual(r.react(o).action,{skill:'navigate',args:{x:55,y:66,z:3,range:3,
+    bridge:false,excavate:false,sprintJump:false,maxDrop:2}});
+  assert.equal(createNeedsReactor({allowHunting:false}).react(o).action,null);
+  for(const facts of [{isBaby:true},{named:true},{kind:'player'},{position:{x:48,y:20,z:0}}])
+    assert.equal(r.react({...o,entities:[{...entity,...facts}]}).action,null);
+  assert.equal(r.react({...o,self:{...o.self,food:15}}).action,null);
+  o.entities.push({hostile:true,position:{x:3,y:65,z:1}});
+  assert.equal(r.react(o).action,null);
+});
+
 test('injured agents eat at 17 hunger to enable regeneration while healthy agents keep that reserve',()=>{
   const r=createNeedsReactor(),o={self:{health:4,food:17},inventory:{'minecraft:bread':1}};
   assert.equal(r.react(o).action.skill,'eat');

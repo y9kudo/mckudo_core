@@ -30,6 +30,8 @@ export { createSurvivalReactor, createLootReactor, diamondSetTargets, diamondSet
 export { itemValue, inventoryValue, survivalReserves, proposeTrade } from './src/item-value.js';
 export { createAgentManager } from './src/agent-manager.js';
 export { createMinecraftAgent } from './src/agent.js';
+export {createGameAdvisor} from './src/planning/game-advisor.js';
+export {createLLMProvider,createLLMPlanner} from './src/planning/llm.js';
 export { defineMission } from './src/mission.js';
 export { runTrade } from './src/trade.js';
 export {teamSupplyTargets,proposeTeamTransfer,shareTeamSupplies,distributeStorageSupplies} from './src/cooperation.js';
@@ -51,6 +53,7 @@ export {evaluateCognitiveCheckpoint} from './src/cognitive-evaluation.js';
 export {createTaskQueue,validateTasks} from './src/task-queue.js';
 export {createAgentProgram,validateAgentProgram} from './src/agent-program.js';
 export {createVisionVolume,createVisionSnapshot} from './src/vision.js';
+export {renderEyeFrame,eyeFramePNG,eyeFrameMap,createEyeSensor} from './src/eye-camera.js';
 export {createAgentMemory} from './src/agent-memory.js';
 export {brewingRecipes,planBrewing,planNetheriteUpgrade,dimensionTravelPolicy} from './src/mechanics.js';
 

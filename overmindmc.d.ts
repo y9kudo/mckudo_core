@@ -13,7 +13,7 @@ export interface AgentConfig { $schema?: string; schemaVersion: 1 | 2 | 3 | 4; n
 export interface Manifest { protocolVersion: 1; perceptionVersion?: 1; kind: string; loader: string; minecraftVersion: string; skills: readonly string[]; }
 export interface Context { signal: AbortSignal; priority?: number; }
 export interface ActionVerification {status:'confirmed'|'unconfirmed'|'unknown';reason:string;}
-export interface Adapter {perception?:PerceptionTracker|null; describe(): Manifest; observe(context: Context): Promise<Observation>; observeThreats?(context: Context): Promise<Observation>; subscribeUrgent?(listener: () => void): () => void; execute(action: Action, context: Context): Promise<unknown>; verifyAction?(action:Action,context:Context&{before:Observation;after:Observation}):ActionVerification|Promise<ActionVerification>; dispose?(): void; }
+export interface Adapter {eyes?:EyeSensor|null;perception?:PerceptionTracker|null; describe(): Manifest; observe(context: Context): Promise<Observation>; observeThreats?(context: Context): Promise<Observation>; subscribeUrgent?(listener: () => void): () => void; execute(action: Action, context: Context): Promise<unknown>; verifyAction?(action:Action,context:Context&{before:Observation;after:Observation}):ActionVerification|Promise<ActionVerification>; dispose?(): void; }
 export interface Result { at: number; rule: string; skill: string; outcome: 'success' | 'failure' | 'cancelled' | 'progress'; detail: string; failure?: import('./omconnect/index.js').ActionFailure;verification?:ActionVerification; }
 export interface StepState { status: 'pending' | 'running' | 'completed' | 'failed' | 'interrupted'; attempts: number; retryAt: number; error: string; }
 export interface WorkflowState { id: string; status: 'pending' | 'active' | 'completed' | 'failed' | 'interrupted'; completed: number; total: number; steps: Record<string, StepState>; }
@@ -29,7 +29,7 @@ export type SkillValidator = (args: Record<string, Json>) => boolean | string | 
 export interface SkillDefinition { execute: SkillHandler; validate?: SkillValidator; }
 export interface Plugin { readonly id: string; readonly apiVersion: 1; readonly requires?: readonly string[]; readonly skills: Readonly<Record<string, SkillHandler | SkillDefinition>>; }
 export declare function definePlugin(plugin: Plugin): Plugin;
-export declare const OVERMIND: Readonly<{ name: string; id: 'overmindmc'; version: string; versionName: 'Version Arthas'; displayVersion: 'v1.0.0Arthas-beta3'; author: 'y9kudo'; protocolVersion: 1 }>;
+export declare const OVERMIND: Readonly<{ name: string; id: 'overmindmc'; version: string; versionName: 'Version Arthas'; displayVersion: 'v1.0.0Arthas-beta4'; author: 'y9kudo'; protocolVersion: 1 }>;
 export declare class ConfigError extends Error { readonly path: string; }
 export declare function validateConfig(input: unknown): AgentConfig;
 export declare function matches(condition: Condition | undefined, observation: Observation): boolean;
@@ -123,7 +123,7 @@ export declare function catalogFromMinecraftData(data: any, options?: { vanillaR
 export interface BlockTaxonomy { classes(): string[]; classesOf(id: string): string[]; has(id: string, className: string): boolean; members(className: string): string[]; select(query?: { all?: string[]; any?: string[]; none?: string[] }): string[]; }
 export declare function createBlockTaxonomy(catalog: Catalog, options?: { classes?: Record<string, { members?: string[]; parents?: string[] }>; tags?: DataTags }): BlockTaxonomy;
 export interface ResourceSource { item: string; block: string; tools?: string[]; distance?: number; }
-export declare function resourceSources(catalog: Catalog, options: { availableBlocks: string[]; taxonomy?: BlockTaxonomy }): ResourceSource[];
+export declare function resourceSources(catalog: Catalog, options: { availableBlocks: string[]; taxonomy?: BlockTaxonomy; legacyOres?:boolean }): ResourceSource[];
 export interface ResourceOptions { catalog: Catalog; targets: Record<string, number>; inventory?: Record<string, number>; sources?: ResourceSource[]; stations?: Record<string, true | Position>; fuel?: { item: string; itemsPerFuel: number }; maxDepth?: number; maxNodes?: number; maxActions?: number; }
 export interface ResourcePlan { status: 'planned' | 'blocked'; reason: string; actions: { action: Action; until?: Condition }[]; visited: number; inventoryAfter?: Record<string, number>; stations?: string[]; resolvedTargets?: Record<string, number>; alternativesTried?: number; }
 export declare function planResources(options: ResourceOptions): ResourcePlan;
@@ -198,9 +198,9 @@ export declare function chooseWeapon<T extends Weapon>(items: T[], options?: { s
 export interface CombatEntity { position: Position; name?: string; ownerId?:number|null; ranged?: boolean; charging?: boolean; blocking?: boolean; velocity?: Position | null; equipment?:Record<number,{name?:string}>; }
 export declare function combatDecision(input: { self: { position: Position; entityId?:number|null; health: number | null; shield?: boolean;shieldDisabledUntil?:number;onGround?:boolean;velocity?:Position;sprinting?:boolean;environment?:{submerged?:boolean;climbing?:boolean} }; target: CombatEntity; projectiles?: CombatEntity[]; nextAttackAt?: number; now?: number; retreatHealth?: number;criticalPending?:boolean;canCriticalJump?:boolean;visible?:boolean;geometry?:{inReach:boolean;distance:number;aim:Position|null} }): { mode: 'stop' | 'retreat' | 'block' | 'approach' | 'strike' | 'strafe' | 'jump' | 'wait'; reason: string;critical?:boolean;guardPoint?:Position };
 export declare function createCombatReactor(options?: NonNullable<Parameters<typeof createDefenseReactor>[0]> & { ignoredEntities?: string[];pathRetreat?:boolean;ranged?:boolean;rangedDistance?:number;focusMs?:number;switchMargin?:number }): Reactor & {snapshot():CombatPolicySnapshot;recordResult(result:{outcome:string},action?:Action):void;attach(core:OvermindCore):()=>void};
-export declare function createEndSafetyReactor(): Reactor;
-export interface NetherPortalBlueprint extends Blueprint { id: string; origin: Position; axis: 'x' | 'z'; air: Position[]; }
-export declare function createNetherPortalBlueprint(options: { origin: Position; axis?: 'x' | 'z' }): NetherPortalBlueprint;
+export declare function createEndSafetyReactor(options?:{client?:import('./omconnect/index.js').OMConnect}): Reactor;
+export interface NetherPortalBlueprint extends Blueprint { id: string; origin: Position; axis: 'x' | 'z'; compact?: boolean; air: Position[]; }
+export declare function createNetherPortalBlueprint(options: { origin: Position; axis?: 'x' | 'z'; compact?: boolean }): NetherPortalBlueprint;
 export declare function planNetherPortal(input: { blueprint: NetherPortalBlueprint; blocks: Record<string, string | null>; inventory?: Record<string, number> }): ConstructionPlan & { entrance?: Position };
 export interface EyeFlight { dimension: string; origin: Position; end: Position; launched?: Position; at?: number; }
 export type EyeEstimate = { status: 'estimated'; position: { x: number; z: number }; residual: number; baseline: number; rays: number } | { status: 'insufficient' | 'inconsistent'; reason: string; residual?: number };
@@ -212,12 +212,12 @@ export declare function dragonDecision(observation: Observation): { mode: 'block
 export type ScenarioStep = { id: string } & (
   {type:'swim';position:Position} |
   { type:'navigate'; position:Position; range?:number; bridge?:boolean; excavate?:boolean } |
-  { type: 'resources'; targets: Record<string, number> } | {type:'netherResources';targets:Record<string,number>;exploreDistance?:number} | { type:'shelter' } | { type: 'collect'; item: string; count: number } |
-  { type: 'netherPortal'; origin?: Position; axis?: 'x' | 'z' } | { type: 'travel'; dimension: 'minecraft:overworld' | 'minecraft:the_nether' | 'minecraft:the_end' } |
+  { type: 'resources'; targets: Record<string, number> } | {type:'netherResources';targets:Record<string,number>;exploreDistance?:number} | { type:'shelter'; repairEntrance?:boolean } | { type: 'collect'; item: string; count: number } |
+  { type: 'netherPortal'; origin?: Position; axis?: 'x' | 'z'; compact?: boolean } | { type: 'travel'; dimension: 'minecraft:overworld' | 'minecraft:the_nether' | 'minecraft:the_end' } |
   { type: 'blazeRods' | 'enderPearls' | 'eyes'; count: number } | { type: 'stronghold' | 'endPortal' | 'dragon' });
 export interface Scenario { schemaVersion: 1; name: string; steps: ScenarioStep[]; }
 export interface ScenarioState { status: 'pending' | 'running' | 'blocked' | 'completed'; current: string | null; completed: string[]; reason: string; }
-export interface ScenarioMemory {schemaVersion:1;definition:Scenario;completed:string[];homeAnchor?:Position|null;homeTrail?:Position[];portals:{dimension:string;name:string;position:Position}[];nether:Record<string,NetherMemory>;}
+export interface ScenarioMemory {schemaVersion:1;definition:Scenario;completed:string[];homeAnchor?:Position|null;homeTrail?:Position[];portalSites?:{id:string;origin:Position;axis:'x'|'z';dimension:string}[];shelters?:{id:string;origin:Position;wood:string}[];portals:{dimension:string;name:string;position:Position}[];nether:Record<string,NetherMemory>;}
 export interface ScenarioController { reactor: Reactor; snapshot(): ScenarioState; definition(): Scenario; recordResult(event: any, action: Action): void;exportMemory():ScenarioMemory;restart():void; }
 export declare function validateScenario(input: unknown): Scenario;
 export declare function createScenario(options: { scenario: Scenario; catalog: Catalog; taxonomy?: BlockTaxonomy; stations?: Record<string, true | Position>; getBlock?: ExplorationOptions['getBlock']; isOutdoor?:(position:Position)=>boolean;explorationRadius?: number; explorationPlanner?:ExplorationPlanner; resourceFactory?: (targets: Record<string, number>) => Reactor & { recordResult?(event: any, action: Action): void }; navigationFactory?:(step:Extract<ScenarioStep,{type:'navigate'}>)=>{react(o:Observation):Reaction|null;recordResult?(event:any,action:Action):void;snapshot?():{status?:string}}; strongholdSearch?: (observation: Observation, estimate: {x:number;z:number}) => Reaction | null; dragonCombat?:Pick<DragonPolicy,'react'|'recordResult'>;netherFactory?:(step:ScenarioStep & {targets:Record<string,number>},memory?:NetherMemory)=>NetherReactor;memory?:ScenarioMemory }): ScenarioController;
@@ -226,7 +226,7 @@ export declare function endExpeditionScenario():Scenario;
 export declare function netherVisitScenario():Scenario;
 export declare function dragonExpeditionScenario():Scenario;
 export declare function observedNetherPortalFrame(options:{interior:Position;getBlock:ExplorationOptions['getBlock']}):Blueprint|null;
-export declare function fullExpeditionScenario(options?:{returnHome?:boolean}):Scenario;
+export declare function fullExpeditionScenario(options?:{returnHome?:boolean;compactPortal?:boolean}):Scenario;
 export interface NetherMemory {schemaVersion:1;targets:Record<string,number>;barters:number;landmarks:{name:string;position:Position}[];visited:Position[];exploreDistance?:number;startPosition?:Position|null;maxExploredDistance?:number;}
 export interface NetherReactor extends Reactor {recordResult(event:{outcome:string;detail?:string},action?:Action):void;snapshot():{status:string;reason:string;targets:Record<string,number>;remaining:Record<string,number>;barters:number;landmarks:{name:string;position:Position}[];requiredExplorationDistance:number;maxExploredDistance:number};exportMemory():NetherMemory;}
 export declare const NETHER_TRACKED_BLOCKS:readonly string[];
@@ -241,12 +241,14 @@ export interface ExpeditionLearningEvidence {method:string;scope:string;planner:
 export declare function expeditionLearningEvidence(options?:{planner?:NeuralPlanner|null;navigation?:NeuralNavigator|null;baseline?:ExpeditionLearningEvidence}):ExpeditionLearningEvidence;
 export interface ExpeditionReleaseReadiness {status:'in-progress'|'blocked'|'needs-review';checks:Record<string,boolean>;blockers:string[];releaseEligible:false;reviewRequired:string;deaths:number;otherPlayersObserved:number;}
 export declare function assessExpeditionRelease(report:Record<string,any>,scenario:Scenario):ExpeditionReleaseReadiness;
-export declare function createEndExpedition(options:{client:import('./omconnect/index.js').OMConnect;worldId:string;scenario?:Scenario;config?:Partial<Omit<AgentConfig,'worldId'>>;cognitionMemory?:unknown;neuralMemory?:unknown;checkpoint?:ScenarioMemory;clock?:()=>number}):{brain:MinecraftBrain;controller:ScenarioController;snapshot():{scenario:ScenarioState;progress:CampaignProgress;dragon:ReturnType<DragonPolicy['snapshot']>;failures:{action:Action;attempts:number;until:number;reason:string}[]}};
+export interface DeathMemory { position: Position; dimension: string; at: number; pending?: {position: Position; dimension: string; at: number} }
+export declare function createEndExpedition(options:{advisor?:GameAdvisor;manageSpoil?:boolean;recoverDrops?:boolean;deathMemory?:DeathMemory|null;client:import('./omconnect/index.js').OMConnect;worldId:string;scenario?:Scenario;config?:Partial<Omit<AgentConfig,'worldId'>>;cognitionMemory?:unknown;neuralMemory?:unknown;checkpoint?:ScenarioMemory;clock?:()=>number}):{brain:MinecraftBrain;controller:ScenarioController;deathMemory():DeathMemory|null;snapshot():{scenario:ScenarioState;progress:CampaignProgress;dragon:ReturnType<DragonPolicy['snapshot']>;failures:{action:Action;attempts:number;until:number;reason:string}[]}};
 export interface StorageOptions { mode?:'all'|'team'; radius?: number; recheckMs?: number; maxStacks?: number; items?: string[]; clock?: () => number; }
 export interface NavigationRecoveryOptions {failuresRequired?:number;clock?:()=>number;}
 export declare function createNavigationRecoveryReactor(options:NavigationRecoveryOptions&{client:import('./omconnect/index.js').OMConnect}):StatefulReactor;
 export declare function createStorageReactor(options?: StorageOptions): Reactor;
 export interface MinecraftBrainOptions extends Omit<CoreOptions, 'config' | 'adapter'> {
+  advisor?:GameAdvisor;
   recovery?:false|NavigationRecoveryOptions;
   actionEvidence?:ActionEvidenceMemory;
   client: import('./omconnect/index.js').OMConnect;
@@ -285,7 +287,7 @@ export interface LootOptions { peer?:import("./omconnect/index.js").OMPeer; radi
 export interface SurvivalSnapshot { deferred?:{item:string;reason:string}[]; status:string; stage:string|null; reason:string; targets:Record<string,number>; completed:string[]; knownResources:number; remaining?:Record<string,number>; lastFailure:unknown; plan?:{item:string;required:number;missing:number;parent:string|null;recipeId?:string;ingredients?:{item:string;count:number}[];alternatives?:{recipeId:string;cost:number}[]}[]; }
 export interface StatefulReactor extends Reactor { recordResult(result:{outcome:string;detail?:string;failure?:import('./omconnect/index.js').ActionFailure},action?:Action):void; attach(core:OvermindCore):()=>void; }
 export interface SurvivalReactor extends StatefulReactor { snapshot():SurvivalSnapshot; }
-export interface MinecraftBrain extends OvermindCore {perception:PerceptionTracker|null;combatPolicy:ReturnType<typeof createCombatReactor>; actionEvidence:ActionEvidenceMemory; computation:ExplorationPlanner|null; spatial:SpatialMemory|null; atlas:WorldAtlas|null;navigationContext:NavigationContextReader|null;cognition:NeuralPlanner|null; neural?:NeuralNavigator; survival:SurvivalReactor|null; loot:StatefulReactor|null; }
+export interface MinecraftBrain extends OvermindCore {advisor:GameAdvisor|null;eyes:EyeSensor|null;perception:PerceptionTracker|null;combatPolicy:ReturnType<typeof createCombatReactor>; actionEvidence:ActionEvidenceMemory; computation:ExplorationPlanner|null; spatial:SpatialMemory|null; atlas:WorldAtlas|null;navigationContext:NavigationContextReader|null;cognition:NeuralPlanner|null; neural?:NeuralNavigator; survival:SurvivalReactor|null; loot:StatefulReactor|null; }
 export declare function createSurvivalReactor(options:SurvivalOptions):SurvivalReactor;
 export interface ActionEvidenceQuery {agentId:string;dimension:string;action:Action;}
 export interface ActionEvidenceRecord extends Omit<ActionEvidenceQuery,'action'> {key:string;skill:string;code:import('./omconnect/index.js').ActionFailureCode;facts:Record<string,string|number|boolean|null>;mode:'condition'|'timer';attempts:number;at:number;until:number|null;}
@@ -321,13 +323,30 @@ export declare function createMissionRecovery(options:MissionRecoveryOptions&{re
 export interface AgentManagerOptions { cooperation?:boolean|{capacity?:number;ttlMs?:number;maxWaitMs?:number}; recovery?:false|MissionRecoveryOptions; brainOptions?:Omit<MinecraftBrainOptions,'client'|'worldId'>; supplyTargets?:Record<string,number>;memoryDirectory?:string; count?:number;names?:string[];connection?:import('./omconnect/index.js').OMOptions;worldId?:string;createClient?:typeof import('./omconnect/index.js').createOMConnect;createBrain?:typeof createMinecraftBrain; }
 export interface ManagedAgent {perception:PerceptionSnapshot|null;combat:CombatPolicySnapshot|null; recovery:MissionRecoverySnapshot|null; atlas:WorldAtlasSnapshot|null;spatial:SpatialMemorySnapshot|null; tasks:AgentTask[];taskState:TaskState[];learning:NeuralSnapshot|null;cognition:CognitionSnapshot|null;recipes:import("./omconnect/index.js").RecipeBookSnapshot|null; name:string;busy:boolean;error:string;goal:SurvivalTarget;settings:{humanizeMode:boolean;viewDistance:number;movementStyle:'natural'|'classic'};attention:unknown|null;schematic:({format:ImportedSchematic['format'];blockCount:number;size:Position;unsupportedStates:number;origin:Position|null})|null;state:import('./omconnect/index.js').OMSnapshot;inventory:{item:string;name:string;count:number;slot:number}[];brain:Snapshot|null;survival:SurvivalSnapshot|null;skills:string[]; }
 export interface ManagerSnapshot { worldId:string;construction:ConstructionProjectSnapshot[];cooperation:SwarmSnapshot|null;storageAllocation:TeamStorageSnapshot|null;agents:ManagedAgent[];log:{at:number;name:string;event:string;detail:string}[]; }
-export interface AgentManager { ready:Promise<unknown>; fleet:ReturnType<typeof import('./omconnect/index.js').createFleet>;snapshot():ManagerSnapshot;catalog(name:string):{status:'waiting'|'ready';items:{id:string;name:string}[]};importSchematic(name:string,buffer:Buffer|Uint8Array,filename:string):Pick<ImportedSchematic,'format'|'blockCount'|'size'|'unsupportedStates'>;vision(name:string,options?:{radius?:number}):unknown;vision3d(name:string,options?:VisionVolumeOptions):Promise<VisionVolume>;execute(name:string,command:'connect'|'disconnect'|'respawn'|'start'|'pause'|'goal'|'action'|'give'|'trade'|'tasks'|'taskRetry'|'settings'|'buildSchematic'|'buildTogether',args?:Record<string,unknown>):Promise<unknown>;close():Promise<void>; }
+export interface AgentManager { ready:Promise<unknown>; fleet:ReturnType<typeof import('./omconnect/index.js').createFleet>;snapshot():ManagerSnapshot;catalog(name:string):{status:'waiting'|'ready';items:{id:string;name:string}[]};importSchematic(name:string,buffer:Buffer|Uint8Array,filename:string):Pick<ImportedSchematic,'format'|'blockCount'|'size'|'unsupportedStates'>;vision(name:string,options?:{radius?:number}):unknown;eyeFrame(name:string,options?:EyeOptions):EyeFrame;vision3d(name:string,options?:VisionVolumeOptions):Promise<VisionVolume>;execute(name:string,command:'connect'|'disconnect'|'respawn'|'start'|'pause'|'goal'|'action'|'give'|'trade'|'tasks'|'taskRetry'|'settings'|'buildSchematic'|'buildTogether',args?:Record<string,unknown>):Promise<unknown>;close():Promise<void>; }
 export declare function createAgentManager(options?:AgentManagerOptions):AgentManager;
 export interface MinecraftAgentOptions extends Omit<AgentManagerOptions,'count'|'names'|'worldId'> {name?:string;worldId:string;}
 export type MissionStep = {get:string;count?:number} | {craft:string;count?:number} | {go:Position;range?:number;bridge?:boolean;excavate?:boolean} | {swim:Position}|{nether:Record<string,number>};
 export interface AgentRunOptions {timeoutMs?:number;signal?:AbortSignal;}
 export declare function defineMission(steps:MissionStep[],options?:{name?:string}):Scenario;
+export {createLLMProvider,createLLMPlanner} from './src/intelligence.js';
+export interface GameAdvisorOptions {
+  provider?:'openai'|'anthropic'|'local';model?:string;apiKey?:string;baseURL?:string;fetch?:typeof globalThis.fetch;
+  request?:import('./src/intelligence.js').LLMRequest;maxCalls?:number;timeoutMs?:number;intervalMs?:number;
+  autoPrioritize?:boolean;clock?:()=>number;
+  vision?:false|'eyes'|((options:{signal:AbortSignal})=>import('./src/intelligence.js').AdvisorImage|Promise<import('./src/intelligence.js').AdvisorImage>);
+}
+export interface GameAdvisor {
+  plan(client:import('./omconnect/index.js').OMConnect,goal:string,options?:{signal?:AbortSignal}):Promise<Scenario|null>;
+  prioritize(client:import('./omconnect/index.js').OMConnect,observation:Observation,choices:[string,number][]):[string,number][];
+  cancel(client:import('./omconnect/index.js').OMConnect):void;
+  snapshot():{calls:number;accepted:number;failures:number;maxCalls:number;busy:boolean;autoPrioritize:boolean;vision:'eyes'|'external'|'off'};
+}
+export declare function createGameAdvisor(options:GameAdvisorOptions):GameAdvisor;
 export interface MinecraftAgent {
+  see(options?:EyeOptions):EyeFrame;
+  planGoal(goal:string,options?:{signal?:AbortSignal}):Promise<Scenario|null>;
+  runGoal(goal:string,options?:AgentRunOptions):Promise<ManagedAgent>;
   readonly name:string;readonly worldId:string;readonly client:import('./omconnect/index.js').OMConnect;readonly manager:AgentManager;
   snapshot():ManagedAgent;connect():Promise<ManagedAgent>;start(goal?:SurvivalTarget):Promise<ManagedAgent>;
   run(scenario:Scenario,options?:AgentRunOptions):Promise<ManagedAgent>;
@@ -456,7 +475,23 @@ export declare function findLabelledStorage(client:import('./omconnect/index.js'
 export interface SortStorageOptions {source?:Position;sourceLabel?:string;radius?:number;destinations?:Partial<Record<StorageCategory,Position>>;maxBatches?:number;resumeInventory?:boolean;preserveItems?:string[];signal?:AbortSignal;onProgress?:(report:Record<string,unknown>)=>void;}
 export declare function sortStorage(client:import('./omconnect/index.js').OMConnect,options?:SortStorageOptions):Promise<{status:'completed'|'incomplete';source:Position;sourceEmpty:boolean;serverConfirmed:true;conserved?:boolean;assignments:Partial<Record<StorageCategory,Position>>;labels:unknown[];transferred:unknown[];batches:number;initialCounts?:Record<string,number>;finalCounts?:Record<string,number>}>;
 
-export interface PerceptionOptions {maxEntities?:number;maxChanges?:number;maxRays?:number;visibilityDistance?:number;clock?:()=>number;}
+export interface EyeOptions {width?:number;height?:number;range?:number;fov?:number;}
+export interface EyeSensorOptions extends EyeOptions {intervalMs?:number;clock?:()=>number;}
+export interface EyeDetection {name:string;pixels:number;x:number;y:number;distance:number;}
+export interface EyeSurface extends EyeDetection {position:Position;}
+export interface EyeTarget extends EyeDetection {id:string;closingSpeed?:number;}
+export interface EyeSummary extends Required<EyeOptions> {
+  origin:Position;dimension:string|null;yaw:number;pitch:number;unknownFraction:number;
+  focus:{kind:'entity'|'block'|'unknown'|'range';name:string;distance:number;position?:Position;id?:string};
+  nearest:(number|null)[];entities:EyeTarget[];blocks:EyeSurface[];hazards:EyeSurface[];
+}
+export type EyeFrame = {status:'waiting'} | {status:'ready';width:number;height:number;color:Uint8Array;depth:Float32Array;labels:Uint16Array;palette:{kind:string;name:string;color:number;id?:string}[];summary:EyeSummary};
+export interface EyeSensor {read():EyeSummary|null;snapshot():{frames:number;at:number|null;view:EyeSummary|null};clear():void;}
+export declare function renderEyeFrame(client:import('./omconnect/index.js').OMConnect,options?:EyeOptions):EyeFrame;
+export declare function createEyeSensor(client:import('./omconnect/index.js').OMConnect,options?:EyeSensorOptions):EyeSensor;
+export declare function eyeFramePNG(frame:Extract<EyeFrame,{status:'ready'}>,options?:{depth?:boolean}):Buffer;
+export declare function eyeFrameMap(frame:Extract<EyeFrame,{status:'ready'}>):{legend:{kind:string;name:string}[];samples:string};
+export interface PerceptionOptions {eyes?:false|EyeSensorOptions;maxEntities?:number;maxChanges?:number;maxRays?:number;visibilityDistance?:number;clock?:()=>number;}
 export interface PerceptionChange {revision:number;at:number;type:'scope'|'entity'|'entityGone'|'block'|'chunkLoad'|'chunkUnload';dimension?:string;id?:string;name?:string;position?:Position;categories?:string[];stateId?:number|null;x?:number;z?:number;}
 export interface PerceptionSnapshot {schemaVersion:1;dimension:string|null;revision:number;trackedEntities:number;received:number;coalesced:number;dropped:number;changes:PerceptionChange[];}
 export interface PerceptionEvidence {source:'unknown'|'cache'|'packet';ageMs:number|null;confidence:number;}

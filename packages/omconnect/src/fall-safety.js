@@ -40,7 +40,45 @@ const safeLanding=(hit,getBlock)=>{
 };
 
 /** Candidate throws are simulated against observed collision blocks; no blind pearl. */
+export function planIslandPearl(state,getBlock,entities=[]){
+  if(state?.dimension!=='minecraft:the_end'||!state?.position||!state?.onGround||!(state.health>12))return null;
+  const from=cell(state.position);
+  if(getBlock({...from,y:from.y-1})?.name!=='obsidian')return null;
+  const known=[...entities].filter(e=>e.position);
+  const beacons=known.filter(e=>e.name==='end_crystal');
+  if(!beacons.length)return null;
+  const origin={...state.position,y:state.position.y+1.52};
+  const center=axis=>beacons.reduce((n,e)=>n+e.position[axis],0)/beacons.length;
+  const yaw0=Math.atan2(origin.x-center('x'),center('z')-origin.z)/degrees;
+  for(const angle of [0,-10,10,-20,20,-30,30,-40,40]){
+    const yaw=yaw0+angle,y=yaw*degrees;
+    for(const pitch of [-36,-40,-45,-32,-50,-28]){
+      if(endermanGazeRisk(state,{yaw,pitch},known))continue;
+      const p=pitch*degrees;
+      const velocity={x:-Math.sin(y)*Math.cos(p)*1.5+(state.velocity?.x||0),y:-Math.sin(p)*1.5,z:Math.cos(y)*Math.cos(p)*1.5+(state.velocity?.z||0)};
+      const trace=traceProjectile({origin,velocity,profile:pearlProfile,ticks:80,getBlock});
+      if(trace.status!=='blocked'||trace.ticks<14||!safeLanding(trace.collision,getBlock))continue;
+      const landing=trace.collision.point,b=trace.collision.cell;
+      if(getBlock(b)?.name!=='end_stone'||landing.y<origin.y-2||Math.hypot(landing.x-origin.x,landing.z-origin.z)<22)continue;
+      // Leave room for spread, the player's footprint and the landing step.
+      let wide=true;
+      for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
+        const q={x:b.x+dx,y:b.y,z:b.z+dz};
+        if(getBlock(q)?.name!=='end_stone'||!isAir(getBlock({...q,y:q.y+1}))||!isAir(getBlock({...q,y:q.y+2})))wide=false;
+      }
+      if(!wide)continue;
+      if(known.some(e=>Math.hypot(e.position.x-landing.x,e.position.z-landing.z)<
+        (e.name==='area_effect_cloud'?9:e.name==='end_crystal'?12:e.name==='ender_dragon'?16:3)))continue;
+      if(known.some(e=>trace.path.some(q=>Math.hypot(q.x-e.position.x,q.z-e.position.z)<(e.name==='ender_dragon'?9:1.5)&&
+        Math.abs(q.y-e.position.y)<(e.name==='ender_dragon'?9:3))))continue;
+      return {yaw,pitch,ticks:trace.ticks,landing,impactBlock:b};
+    }
+  }
+  return null;
+}
+
 export function planPearlEscape(state,getBlock,{endermen=[],maxTicks=36}={}){
+  if(!Array.isArray(endermen))endermen=[...endermen];
   if(!state?.position||!state.velocity||typeof getBlock!=='function')return null;
   const origin={...state.position,y:state.position.y+1.52},candidates=[];
   const inherited={x:state.velocity.x||0,y:state.onGround?0:state.velocity.y||0,z:state.velocity.z||0};

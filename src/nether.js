@@ -5,6 +5,8 @@ import {isAir,isFullBlock,isHazard} from './navigation.js';
 import {wearsGold} from '../packages/omconnect/src/bartering.js';
 import {bridgeMaterials} from '../packages/omconnect/src/movement.js';
 
+import {soulSandOffset,walkingCell} from '../packages/omconnect/src/ground-height.js';
+
 const NETHER='minecraft:the_nether';
 const point=p=>p&&['x','y','z'].every(k=>Number.isFinite(p[k])&&Math.abs(p[k])<=30000000);
 const floor=p=>({x:Math.floor(p.x),y:Math.floor(p.y),z:Math.floor(p.z)});
@@ -33,20 +35,21 @@ export function createNetherReactor({client,catalog=client?.registry&&catalogFro
   const act=(skill,args,reason,priority=10)=>({priority,action:{skill,args},reason});
   const blocked=action=>{const f=failures.get(JSON.stringify(action));return f&&f.until>clock()&&f.dimension===observation.dimension&&distance(f.from,observation.self.position)<3;};
   const choose=response=>{if(response?.action&&blocked(response.action))return null;return response;};
-  const safeFeet=p=>isAir(client.world.blockAt(p))&&isAir(client.world.blockAt({...p,y:p.y+1}))&&isFullBlock(client.world.blockAt({...p,y:p.y-1}))&&!isHazard(client.world.blockAt({...p,y:p.y-1}));
+  const supported=b=>isFullBlock(b)||soulSandOffset(b)>0;
+  const safeFeet=p=>isAir(client.world.blockAt(p))&&isAir(client.world.blockAt({...p,y:p.y+1}))&&supported(client.world.blockAt({...p,y:p.y-1}))&&!isHazard(client.world.blockAt({...p,y:p.y-1}));
   function explore(o,toward){
-    const here=floor(o.self.position),args={position:here,getBlock:p=>client.world.blockAt(p),visited,radius:32,maxCandidates:24,maxNodes:2500,mode:'surface',candidateCost:p=>toward?Math.min(1000,Math.max(0,48+Math.hypot(p.x-toward.x,p.z-toward.z)-Math.hypot(here.x-toward.x,here.z-toward.z))):0};
+    const here=walkingCell(o.self.position,p=>client.world.blockAt(p)),args={position:here,getBlock:p=>client.world.blockAt(p),visited,radius:32,maxCandidates:24,maxNodes:2500,mode:'surface',candidateCost:p=>toward?Math.min(1000,Math.max(0,48+Math.hypot(p.x-toward.x,p.z-toward.z)-Math.hypot(here.x-toward.x,here.z-toward.z))):0};
     const route=explorationPlanner?explorationPlanner.poll({...args,context:'nether:'+key(toward||here)}):planExploration(args);
-    if(route.status==='planned'){const response=choose(act('navigate',{...route.target,range:0,bridge:false,maxDrop:2,sprintJump:false},toward?"Move along the observed route to the Neser orientations.":"Researching Nezer's Safe Deeds."));if(response)return response;}
+    if(route.status==='planned'){const response=choose(act('navigate',{...route.target,range:0,bridge:false,maxDrop:2,sprintJump:false},toward?"Follow a known path toward the Nether landmark.":"Explore a safe route through the Nether."));if(response)return response;}
     // A short dry tunnel is a fallback when cave surfaces have no walkable frontier.
     // Never remove floor, functional blocks, falling ceilings or open a lava pocket.
     const directions=[[1,0],[-1,0],[0,1],[0,-1]].sort((a,b)=>toward?Math.hypot(here.x+a[0]-toward.x,here.z+a[1]-toward.z)-Math.hypot(here.x+b[0]-toward.x,here.z+b[1]-toward.z):0);
     for(const [dx,dz]of directions){
       const p={x:here.x+dx,y:here.y,z:here.z+dz};if(visited.some(v=>key(v)===key(p)))continue;
-      if(!isFullBlock(client.world.blockAt({...p,y:p.y-1})))continue;
+      if(!supported(client.world.blockAt({...p,y:p.y-1})))continue;
       const cells=[{...p,y:p.y+1},p];
       if(cells.some(p=>{const b=client.world.blockAt(p);return !isAir(b)&&(!['netherrack','blackstone','basalt'].includes(name(b))||!b.diggable||[[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].some(([x,y,z])=>{const n=client.world.blockAt({x:p.x+x,y:p.y+y,z:p.z+z});return !n||isHazard(n)||/gravel|sand$/.test(name(n));}));}))continue;
-      const cell=cells.find(p=>!isAir(client.world.blockAt(p))),response=choose(cell?act('dig',{...cell,block:resourceId(name(client.world.blockAt(cell)))},"Open a tested dry passage without a support line."):act('navigate',{...p,range:0,bridge:false,maxDrop:2,sprintJump:false},"Continue safe passage in Neser."));
+      const cell=cells.find(p=>!isAir(client.world.blockAt(p))),response=choose(cell?act('dig',{...cell,block:resourceId(name(client.world.blockAt(cell)))},"Clear a dry passage while keeping the supporting floor intact."):act('navigate',{...p,range:0,bridge:false,maxDrop:2,sprintJump:false},"Continue through the surveyed Nether passage."));
       if(response)return response;
     }
     const blocks=bridgeMaterials(client.registry,client.inventory?.items?.()||[],{dimension:NETHER}).reduce((n,b)=>n+b.count,0);
@@ -54,48 +57,57 @@ export function createNetherReactor({client,catalog=client?.registry&&catalogFro
       const target={x:here.x+dx*length,y:here.y,z:here.z+dz*length};if(!safeFeet(target)||visited.some(v=>key(v)===key(target)))continue;
       let needed=0,clear=true;
       for(let n=1;n<=length;n++){const p={x:here.x+dx*n,y:here.y,z:here.z+dz*n},support=client.world.blockAt({...p,y:p.y-1});if(!isAir(client.world.blockAt(p))||!isAir(client.world.blockAt({...p,y:p.y+1}))||!support||isHazard(support)||!isAir(support)&&!isFullBlock(support)){clear=false;break;}if(isAir(support))needed++;}
-      if(clear&&needed&&needed<=blocks){const r=choose(act('bridgeTo',target,"Build a short non-combustible bridge to the confirmed Neser site."));if(r)return r;}
+      if(clear&&needed&&needed<=blocks){const r=choose(act('bridgeTo',target,"Build a short non-combustible bridge to the observed Nether landing."));if(r)return r;}
     }
-    return {action:null,reason:"There is no safe, unexplored route of Neser: new observation or other passage required."};
+    return {action:null,reason:"No unvisited safe Nether route is currently visible."};
   }
   function hunt(o,item,mobs){
     const drop=(o.drops||[]).find(d=>d.item===item&&distance(d.position,o.self.position)<=24);
-    if(drop){const r=choose(act('collect',{item,entityId:drop.id,origin:drop.position,timeoutMs:6000},"Pick up Neser's Lut and confirm with inventory.",100));if(r)return r;}
+    if(drop){const r=choose(act('collect',{item,entityId:drop.id,origin:drop.position,timeoutMs:6000},"Collect the Nether drop and confirm it in inventory.",100));if(r)return r;}
     const enemies=(o.entities||[]).filter(e=>mobs.includes(e.name)&&e.kind!=='player'&&!e.isBaby&&!e.named&&point(e.position)&&distance(e.position,o.self.position)<=32).sort((a,b)=>distance(a.position,o.self.position)-distance(b.position,o.self.position));
     for(const target of enemies){
       const d=distance(target.position,o.self.position);
       if(target.name==='ghast'||target.name==='blaze'&&d>5&&target.visible===true){if(owned(o,'minecraft:bow')&&owned(o,'minecraft:arrow')){const r=choose(act('shoot',{entityId:target.id},"Shoot for the observed long-range target.",100));if(r)return r;}if(target.name==='ghast')continue;}
-      const r=choose(d<=3?act('combat',{entityId:target.id,maxDistance:5,durationMs:600},"Fight for Neser's Resource, by keeping the shield and re-establishing the impact.",100):act('navigate',{...floor(target.position),range:1,bridge:false,maxDrop:2,sprintJump:false},"Approach the observed resource source via the safe route.",100));if(r)return r;
+      const r=choose(d<=3?act('combat',{entityId:target.id,maxDistance:5,durationMs:600},"Engage the target and allow time for attack recovery.",100):act('navigate',{...floor(target.position),range:1,bridge:false,maxDrop:2,sprintJump:false},"Approach the observed resource source via the safe route.",100));if(r)return r;
     }
     return null;
   }
   function decide(o){
-    if(o.dimension!==NETHER||!point(o.self?.position)||o.self.health==null||o.self.health<=0)return {action:null,reason:"For purpose Nether We need a live agent in Neser."};
+    if(o.dimension!==NETHER||!point(o.self?.position)||o.self.health==null||o.self.health<=0)return {action:null,reason:"Waiting for a live agent in the Nether."};
     startPosition??={...o.self.position};maxExploredDistance=Math.max(maxExploredDistance,Math.hypot(o.self.position.x-startPosition.x,o.self.position.z-startPosition.z));state.maxExploredDistance=maxExploredDistance;
-    const here=floor(o.self.position);if(!visited.some(v=>key(v)===key(here))){visited.push(here);if(visited.length>512)visited.shift();}
+    const here=walkingCell(o.self.position,p=>client.world.blockAt(p));if(!visited.some(v=>key(v)===key(here))){visited.push(here);if(visited.length>512)visited.shift();}
     for(const b of o.world?.sampledBlocks||[])if(point(b.position)&&(fortress.has(name(b))||name(b)==='nether_portal'||name(b)==='warped_nylium'))landmarks.set(key(b.position),{name:resourceId(name(b)),position:floor(b.position)});
     for(const [id,b]of landmarks){const actual=client.world.blockAt(b.position);if(actual&&name(actual)!==name(b))landmarks.delete(id);}while(landmarks.size>256)landmarks.delete(landmarks.keys().next().value);
     const remaining=Object.fromEntries(Object.entries(goal).filter(([id,n])=>owned(o,id)<n).map(([id,n])=>[id,n-owned(o,id)]));state.remaining=remaining;
     if(!Object.keys(remaining).length&&maxExploredDistance>=exploreDistance)return null;
     if(o.self.health<=8){
       const portal=[...landmarks.values()].filter(b=>name(b)==='nether_portal').sort((a,b)=>distance(a.position,o.self.position)-distance(b.position,o.self.position))[0];
-      return portal?{action:null,reason:"Critical health in Neser: Target suspended; Nutrition and protection have priority. Back portal saved."}:{action:null,reason:"Critical health in Neser: First to recover."};
+      return portal?{action:null,reason:"Recover health first. The return portal is recorded."}:{action:null,reason:"Recover health before proceeding in the Nether."};
+    }
+    if(name(client.world.blockAt(here))==='nether_portal'){
+      for(const dy of [0,-1])for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const pad={x:here.x+dx,y:here.y+dy,z:here.z+dz};
+        if(!safeFeet(pad)||dy<0&&!isAir(client.world.blockAt({...pad,y:here.y+1})))continue;
+        const exit=choose(act('navigate',{...pad,range:0,bridge:false,excavate:false,maxDrop:1,sprintJump:false},
+          'Step clear of the arrival portal onto observed support.'));
+        if(exit)return exit;
+      }
     }
     if(!Object.keys(remaining).length){const decision=explore(o);return {...decision,reason:`Explore the observed Nether: ${maxExploredDistance.toFixed(1)} / ${exploreDistance} blocks from the entry point. ${decision.reason||''}`};}
     const piglins=(o.entities||[]).filter(e=>e.name==='piglin'&&distance(e.position,o.self.position)<24);
     if(!wearsGold(o.equipment)){
       const gold=Object.entries(o.inventory||{}).find(([id,n])=>n>0&&/^minecraft:golden_(boots|helmet|leggings|chestplate)$/.test(id));
-      if(gold)return act('equipArmor',{item:gold[0]},"Put on the gold detail before contacting the piglins.",850);
+      if(gold)return act('equipArmor',{item:gold[0]},"Wear gold armor before approaching piglins.",850);
       if(piglins.length)return supply({'minecraft:golden_boots':1},o);
     }
     for(const [item,mobs]of Object.entries({'minecraft:blaze_rod':['blaze'],'minecraft:ender_pearl':['enderman'],'minecraft:magma_cream':['magma_cube'],'minecraft:ghast_tear':['ghast'],'minecraft:wither_skeleton_skull':['wither_skeleton'],'minecraft:porkchop':['hoglin']}))if(remaining[item]){
       const r=hunt(o,item,mobs);if(r)return r;
       if(item==='minecraft:ender_pearl'&&barters<maxBarters&&wearsGold(o.equipment)&&owned(o,'minecraft:gold_ingot')){
-        for(const target of piglins.filter(e=>e.isBaby===false&&!e.hostile).sort((a,b)=>distance(a.position,o.self.position)-distance(b.position,o.self.position))){const r=choose(act('barter',{entityId:target.id},"Exchange one slip; Pearls are counted only after rebound.",50));if(r)return r;}
+        for(const target of piglins.filter(e=>e.isBaby===false&&!e.hostile).sort((a,b)=>distance(a.position,o.self.position)-distance(b.position,o.self.position))){const r=choose(act('barter',{entityId:target.id},"Barter one ingot and check inventory for pearls.",50));if(r)return r;}
       }
     }
     if(remaining['minecraft:nether_wart']){
-      for(const b of o.world?.sampledBlocks||[])if(name(b)==='nether_wart'&&Number(b.properties?.age)===3){const r=choose(act('dig',{...b.position,block:'minecraft:nether_wart'},"Gather a mature hell of a potion."));if(r)return r;}
+      for(const b of o.world?.sampledBlocks||[])if(name(b)==='nether_wart'&&Number(b.properties?.age)===3){const r=choose(act('dig',{...b.position,block:'minecraft:nether_wart'},"Harvest mature Nether wart."));if(r)return r;}
     }
     const specialty=new Set(['minecraft:blaze_rod','minecraft:ender_pearl','minecraft:magma_cream','minecraft:ghast_tear','minecraft:wither_skeleton_skull','minecraft:porkchop','minecraft:nether_wart']);
     const ordinary=Object.fromEntries(Object.entries(goal).filter(([id])=>remaining[id]&&!specialty.has(id)));
@@ -103,11 +115,11 @@ export function createNetherReactor({client,catalog=client?.registry&&catalogFro
     const preferred=[...landmarks.values()].filter(b=>remaining['minecraft:blaze_rod']||remaining['minecraft:nether_wart']?fortress.has(name(b)):remaining['minecraft:ender_pearl']?name(b)==='warped_nylium':false).sort((a,b)=>distance(a.position,o.self.position)-distance(b.position,o.self.position)).find(b=>distance(b.position,o.self.position)>6);
     if(preferred){
       // Use nearby standing cells, not the solid fortress brick as a walking goal.
-      for(const dy of [1,0,-1,2])for(const [dx,dz]of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]){const p={x:preferred.position.x+dx,y:preferred.position.y+dy,z:preferred.position.z+dz};if(safeFeet(p)){const r=choose(act('navigate',{...p,range:0,bridge:false,maxDrop:2,sprintJump:false},"Check observed reference for the fortress or distorted forest."));if(r)return r;}}
+      for(const dy of [1,0,-1,2])for(const [dx,dz]of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]){const p={x:preferred.position.x+dx,y:preferred.position.y+dy,z:preferred.position.z+dz};if(safeFeet(p)){const r=choose(act('navigate',{...p,range:0,bridge:false,maxDrop:2,sprintJump:false},"Approach a known fortress or warped forest landmark."));if(r)return r;}}
     }
     return explore(o,preferred?.position);
   }
-  const reactor={id:'overmind:nether',apiVersion:1,failureScope:'action',react(o){observation=o;activeResource=null;selected=null;const r=decide(o);state={...state,status:r?(r.action?'progressing':'blocked'):'completed',reason:r?.reason||"Neser's resources are confirmed by inventory.",barters,landmarks:[...landmarks.values()]};selected=r?.action;if(selected?.skill==='barter')barterBaseline=client.metrics?.barterGoldSpent||0;return r||{action:null,reason:state.reason};},recordResult(event,action=selected){
+  const reactor={id:'overmind:nether',apiVersion:1,failureScope:'action',react(o){observation=o;activeResource=null;selected=null;const r=decide(o);state={...state,status:r?(r.action?'progressing':'blocked'):'completed',reason:r?.reason||"The inventory confirms the requested Nether resources.",barters,landmarks:[...landmarks.values()]};selected=r?.action;if(selected?.skill==='barter')barterBaseline=client.metrics?.barterGoldSpent||0;return r||{action:null,reason:state.reason};},recordResult(event,action=selected){
     activeResource?.recordResult?.(event,action);if(!action)return;
     if(action.skill==='barter'&&(event.outcome==='success'||(client.metrics?.barterGoldSpent||0)>barterBaseline))barters++;
     if(event.outcome==='cancelled')return;

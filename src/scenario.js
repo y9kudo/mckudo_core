@@ -5,7 +5,9 @@ import { createNetherPortalBlueprint, planNetherPortal, observedNetherPortalFram
 import {blockKey,createGroundShelterBlueprint,findGroundShelterSite,planConstruction} from './construction.js';
 import {confirmedReturn} from './expedition-evidence.js';
 import {recordHomeTrail,homeReturnWaypoint} from './home-route.js';
-const fields = { resources: ['targets'], netherResources:['targets','exploreDistance'], shelter:[], swim:['position'], navigate: ['position','range','bridge','excavate'], collect: ['item', 'count'], netherPortal: ['origin', 'axis'], travel: ['dimension'], blazeRods: ['count'], enderPearls: ['count'], eyes: ['count'], stronghold: [], endPortal: [], dragon: [] };
+import {isFullBlock} from './navigation.js';
+import {findPortalSite,portalWorkPosition} from './portal-site.js';
+const fields = { resources: ['targets'], netherResources:['targets','exploreDistance'], shelter:['repairEntrance'], swim:['position'], navigate: ['position','range','bridge','excavate'], collect: ['item', 'count'], netherPortal: ['origin', 'axis', 'compact'], travel: ['dimension'], blazeRods: ['count'], enderPearls: ['count'], eyes: ['count'], stronghold: [], endPortal: [], dragon: [] };
 const namespaced = s => typeof s === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(s);
 export function validateScenario(input) {
   const s = jsonCopy(input);
@@ -30,6 +32,8 @@ export function validateScenario(input) {
     }
     if (['collect', 'blazeRods', 'enderPearls', 'eyes'].includes(step.type) && (!Number.isInteger(step.count) || step.count < 1 || step.count > 64)) throw new Error(`${step.type}.count: 1–64.`);
     if (step.type === 'collect' && !namespaced(step.item)) throw new Error('collect.item: namespace:id.');
+    if(step.type==='netherPortal'&&step.compact!==undefined&&typeof step.compact!=='boolean')throw new TypeError('netherPortal.compact must be boolean.');
+    if(step.type==='shelter'&&step.repairEntrance!==undefined&&typeof step.repairEntrance!=='boolean')throw new TypeError('shelter.repairEntrance must be boolean.');
     if (step.type === 'netherPortal' && step.origin) createNetherPortalBlueprint(step);
     if (step.type === 'netherPortal' && step.axis !== undefined && !['x', 'z'].includes(step.axis)) throw new Error("axis: x or z.");
     if (step.type === 'travel' && !['minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end'].includes(step.dimension)) throw new Error("Unknown dimension travel.dimension.");
@@ -41,6 +45,18 @@ export function validateScenario(input) {
 export function createScenario({ scenario, catalog, taxonomy = createBlockTaxonomy(catalog), stations = {}, getBlock, explorationRadius = 24, resourceFactory, navigationFactory, strongholdSearch, dragonCombat, explorationPlanner,netherFactory,memory,isOutdoor }) {
   const definition = validateScenario(scenario), completed = [], resources = new Map(), origins = new Map(), shelters=new Map(), visited = [], portals = new Map();
   const navigation=new Map(),nether=new Map();let activeNether=null;
+  const rejectedSites=new Set();
+  function rememberShelter(id,origin,wood){
+    if(!definition.steps.some(s=>s.id===id&&s.type==='shelter')||shelters.has(id)||
+      typeof wood!=='string'||!/^[a-z][a-z_]{0,31}$/.test(wood)||
+      !origin||!['x','y','z'].every(k=>Number.isInteger(origin[k])&&Math.abs(origin[k])<=30000000)){
+      throw new Error('Invalid shelter checkpoint.');
+    }
+    const site={x:origin.x,y:origin.y,z:origin.z};
+    const blueprint=createGroundShelterBlueprint({origin:site,material:`minecraft:${wood}_planks`,door:`minecraft:${wood}_door`});
+    shelters.set(id,{blueprint,wood});
+    return blueprint;
+  }
   let homeAnchor=memory?.homeAnchor??null;
   const homeTrail=structuredClone(memory?.homeTrail||[]);
   if(!Array.isArray(homeTrail)||homeTrail.length>2048||homeTrail.some(p=>!p||!['x','y','z'].every(k=>Number.isInteger(p[k])&&Math.abs(p[k])<=30000000)))throw new Error('Invalid scenario home trail.');
@@ -49,6 +65,20 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
   if(memory){
     if(memory.schemaVersion!==1||JSON.stringify(memory.definition)!==JSON.stringify(definition)||!Array.isArray(memory.completed)||memory.completed.some((id,n)=>id!==definition.steps[n]?.id)||!Array.isArray(memory.portals)||memory.portals.length>128||memory.portals.some(b=>!['minecraft:overworld','minecraft:the_nether','minecraft:the_end'].includes(b.dimension)||!['minecraft:nether_portal','minecraft:end_portal'].includes(b.name)||!b.position||!['x','y','z'].every(k=>Number.isInteger(b.position[k])&&Math.abs(b.position[k])<=30000000)))throw new Error("Wrong scenario reference point or other scenario.");
     completed.push(...memory.completed);index=completed.length;
+    if(memory.portalSites!==undefined){
+      if(!Array.isArray(memory.portalSites)||memory.portalSites.length>definition.steps.length)throw new Error('Invalid portal sites.');
+      for(const site of memory.portalSites){
+        const step=definition.steps.find(s=>s.id===site?.id&&s.type==='netherPortal');
+        if(!step||step.origin||origins.has(site.id)||!['x','z'].includes(site.axis)||step.axis&&step.axis!==site.axis||
+           !['minecraft:overworld','minecraft:the_nether'].includes(site.dimension))throw new Error('Invalid portal site.');
+        const {origin,axis}=createNetherPortalBlueprint({origin:site.origin,axis:site.axis});
+        origins.set(site.id,{origin,axis,dimension:site.dimension});
+      }
+    }
+    if(memory.shelters!==undefined){
+      if(!Array.isArray(memory.shelters)||memory.shelters.length>definition.steps.length)throw new Error('Invalid shelter checkpoints.');
+      for(const s of memory.shelters)rememberShelter(s?.id,s?.origin,s?.wood);
+    }
     // A previous segment's dragon result is not a new server death observation.
     if(definition.steps[index-1]?.type==='dragon'){completed.pop();index--;}
     for(const b of memory.portals)portals.set(b.dimension+'/'+blockKey(b.position),jsonCopy(b));
@@ -114,7 +144,7 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     if(step.type==='shelter'){
       if(o.dimension!=='minecraft:overworld'||!getBlock)return idle("Building a house requires observed blocks of the conventional world.");
       if(homeAnchor&&navigationFactory&&o.self.position.y<homeAnchor.y-6&&!isOutdoor?.(o.self.position)){
-        const waypoint=homeReturnWaypoint(homeTrail,o.self.position,homeAnchor);let key=step.id+':return-home:'+blockKey(waypoint);
+        const waypoint=homeReturnWaypoint(homeTrail,o.self.position,homeAnchor,getBlock);let key=step.id+':return-home:'+blockKey(waypoint);
         if(!navigation.has(key))navigation.set(key,navigationFactory({id:key,type:'navigate',position:waypoint,range:0,bridge:false,excavate:homeTrail.length===0}));
         activeNavigation=navigation.get(key);
         if(homeTrail.length&&activeNavigation.snapshot?.().status==='blocked'){
@@ -125,14 +155,14 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
         const result=activeNavigation.react(o);
         if(result)return {...result,reason:'Return to the observed home area before constructing a shelter. '+(result.reason||'')};
       }
-      let blueprint=shelters.get(step.id);
+      let blueprint=shelters.get(step.id)?.blueprint;
       if(!blueprint){
         const site=findGroundShelterSite({near:o.self.position,getBlock});
         if(!site)return explore(o,'surface');
         const nearestLog=blocks.filter(b=>/_log$/.test(b.name)).sort((a,b)=>Math.hypot(a.position.x-o.self.position.x,a.position.z-o.self.position.z)-Math.hypot(b.position.x-o.self.position.x,b.position.z-o.self.position.z))[0]?.name;
         const heldWood=Object.entries(inv).filter(([id,n])=>n>0&&/_(?:log|planks)$/.test(id)).sort((a,b)=>b[1]-a[1])[0]?.[0];
         const wood=(heldWood||nearestLog||'minecraft:oak_log').replace(/^minecraft:/,'').replace(/_(?:log|planks)$/,'');
-        blueprint=createGroundShelterBlueprint({origin:site,material:`minecraft:${wood}_planks`,door:`minecraft:${wood}_door`});shelters.set(step.id,blueprint);
+        blueprint=rememberShelter(step.id,site,wood);
       }
       const siteBlocks=Object.fromEntries([...blueprint.cells,...blueprint.air,...blueprint.dependent].map(p=>[blockKey(p),nameAt(p)]));
       const plan=planConstruction(blueprint,{blocks:siteBlocks,inventory:inv});
@@ -142,7 +172,40 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
         return idle(plan.reason);
       }
       if(plan.status==='needs-materials')return supply(step.id,Object.fromEntries(Object.entries(plan.shortages).map(([id,n])=>[id,(inv[id]||0)+n])),o);
-      const next=plan.actions[0];return act(next.skill,next.args,"Build a house with a door and roof.");
+      if(step.repairEntrance&&blueprint.cells.some(p=>nameAt(p)===p.block)){
+        const {x,y,z}=blueprint.origin,landing={x:x+1,y,z:z-1};
+        const floor={...landing,y:y-1},under=getBlock(floor),obstacle=nameAt(landing);
+        const empty=p=>['minecraft:air','minecraft:cave_air','minecraft:void_air'].includes(nameAt(p));
+        if(!empty({...landing,y:y+1})||(!isFullBlock(under)&&!empty(floor)))return idle('The doorstep is obstructed or unobserved.');
+        const block=['minecraft:dirt','minecraft:cobblestone'].find(id=>inv[id]>0);
+        if(empty(floor)&&!block)return idle('A dirt or cobblestone block is needed to support the doorstep.');
+        if(obstacle==='minecraft:dirt'||obstacle==='minecraft:grass_block'){
+          return act('dig',{...landing,block:obstacle,dropRequired:false},'Level exposed soil at the shelter entrance.');
+        }
+        if(!empty(landing))return idle('The entrance is occupied. Leave the obstruction intact.');
+        if(empty(floor))return act('place',{...floor,block},'Support the step outside the door.');
+      }
+      // Build each corner while at least one of its adjoining faces is
+      // exposed. Finishing both adjacent walls first can hide it completely.
+      const first=plan.actions[0],base=blueprint.origin;
+      const next=plan.actions.find(({args})=>args.y===first.args.y&&
+        (args.x===base.x||args.x===base.x+blueprint.size.width-1)&&
+        (args.z===base.z||args.z===base.z+blueprint.size.depth-1))||first;
+      if(navigationFactory){
+        // Keep the far wall in reach. Leave through the opening before placing
+        // the door, so a closed door cannot lock the builder inside.
+        const door=next.args.block.endsWith('_door'),{x,y,z}=blueprint.origin;
+        const stance={x:x+1,y,z:z+(door?-1:2)};
+        const key=step.id+':build:'+blockKey(stance);
+        if(!navigation.has(key))navigation.set(key,navigationFactory({id:key,type:'navigate',position:stance,range:0,bridge:false,excavate:false}));
+        activeNavigation=navigation.get(key);
+        const decision=activeNavigation.react(o);
+        if(decision&&(door||decision.action||activeNavigation.snapshot?.().status!=='blocked')){
+          return {...decision,reason:door?'Step outside before fitting the front door.':'Build the shelter from inside the footprint.'};
+        }
+        activeNavigation=null;
+      }
+      return act(next.skill,next.args,"Build a house with a door and roof.");
     }
     if (step.type === 'collect') return inv[step.item] >= step.count ? null : collect(step.item, o) || idle(`There's no sign of him in the surveillance ${step.item}.`);
     if (step.type === 'eyes') return inv['minecraft:ender_eye'] >= step.count ? null : supply(step.id, { 'minecraft:ender_eye': step.count }, o);
@@ -158,23 +221,65 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     }
     if (step.type === 'enderPearls') return seekLoot('minecraft:ender_pearl', 'enderman', step.count, o);
     if (step.type === 'netherPortal') {
-      if (!['minecraft:overworld', 'minecraft:the_nether'].includes(o.dimension)) return idle("For the frame Nether-The portal needs another dimension.");
-      if (!origins.has(step.id)) {
-        let origin = step.origin;
-        const base = o.self.position;
-        if (!origin && getBlock) for (let dx = 3; dx <= 10 && !origin; dx++) for (let dz = -5; dz <= 5; dz++) {
-          const p = { x: Math.floor(base.x) + dx, y: Math.floor(base.y), z: Math.floor(base.z) + dz }, b = createNetherPortalBlueprint({ origin: p, axis: step.axis });
-          if ([...b.cells, ...b.air].every(c => ['minecraft:air', 'minecraft:cave_air'].includes(nameAt(c))) && b.cells.filter(c => c.y === p.y).every(c => getBlock({ ...c, y: c.y - 1 })?.boundingBox === 'block')) { origin = p; break; }
+      if (!['minecraft:overworld', 'minecraft:the_nether'].includes(o.dimension)) return idle("A Nether portal requires the Overworld or the Nether.");
+      let site=step.origin?step:origins.get(step.id);
+      if(!site){
+        if(rejectedSites.size&&navigationFactory&&homeAnchor&&o.dimension==='minecraft:overworld'&&
+           homeAnchor.y-o.self.position.y>8&&!isOutdoor?.(o.self.position)){
+          const key=step.id+':portal-surface';
+          if(!navigation.has(key))navigation.set(key,navigationFactory({id:key,type:'navigate',position:homeAnchor,range:3,bridge:false,excavate:true}));
+          activeNavigation=navigation.get(key);
+          const result=activeNavigation.react(o);
+          if(result&&(result.action||activeNavigation.snapshot?.().status!=='blocked')){
+            return {...result,reason:'Return toward the observed surface before choosing a portal site.'};
+          }
+          activeNavigation=null;
         }
-        if (!origin) return idle("No observed free area 4×5 Portal support. Can I ask you a question origin.");
-        origins.set(step.id, origin);
+        const found=findPortalSite({position:o.self?.position,getBlock,axis:step.axis,
+          excluded:(origin,axis)=>rejectedSites.has(o.dimension+'/'+blockKey(origin)+'/'+axis)});
+        if(!found)return getBlock?explore(o,'surface'):idle('No observed portal site. Supply a block reader or a frame origin.');
+        site={...found,dimension:o.dimension};
+        origins.set(step.id,site);
       }
-      const b = createNetherPortalBlueprint({ origin: origins.get(step.id), axis: step.axis });
+      if(site.dimension&&site.dimension!==o.dimension)return idle('The saved frame belongs to another dimension.');
+      const b = createNetherPortalBlueprint({ origin: site.origin, axis: site.axis, compact: step.compact });
       const observed = Object.fromEntries([...b.cells, ...b.air].map(p => [blockKey(p), o.world?.blocks?.[blockKey(p)] ?? nameAt(p)]));
       const plan = planNetherPortal({ blueprint: b, blocks: observed, inventory: inv });
-      if (plan.status === 'completed') return null;
+      if (plan.status === 'completed') {
+        const position=plan.entrance;
+        portals.set(o.dimension+'/'+blockKey(position),{dimension:o.dimension,name:'minecraft:nether_portal',position});
+        while(portals.size>128)portals.delete(portals.keys().next().value);
+        return null;
+      }
       if (plan.status === 'needs-materials') return supply(step.id, Object.fromEntries(Object.entries(plan.shortages).map(([id, n]) => [id, (inv[id] || 0) + n])), o);
-      return plan.actions.length ? act(plan.actions[0].skill, plan.actions[0].args, "Construction and inspection Nether-portal.") : idle(plan.reason);
+      if(!step.origin&&plan.actions[0]?.skill==='place'&&navigationFactory&&getBlock){
+        const p=o.self.position,stance=portalWorkPosition(site,p,getBlock);
+        if(stance&&(Math.floor(p.y)!==stance.y||Math.hypot(p.x-stance.x-.5,p.z-stance.z-.5)>2)){
+          // A clear frame may be in a disconnected chamber. Walk first.
+          // Only the protected route planner may open a tunnel if necessary.
+          for(const excavate of [false,true]){
+            const key=step.id+':portal:'+blockKey(stance)+':'+excavate;
+            if(!navigation.has(key))navigation.set(key,navigationFactory({id:key,type:'navigate',position:stance,range:0,bridge:false,excavate}));
+            activeNavigation=navigation.get(key);
+            const result=activeNavigation.react(o);
+            if(!result){activeNavigation=null;break;}
+            if(!result.action&&activeNavigation.snapshot?.().status==='blocked'){
+              if(!excavate)continue;
+              if(b.cells.every(p=>['minecraft:air','minecraft:cave_air','minecraft:void_air'].includes(observed[blockKey(p)]))){
+                rejectedSites.add(o.dimension+'/'+blockKey(site.origin)+'/'+site.axis);
+                if(rejectedSites.size>32)rejectedSites.delete(rejectedSites.values().next().value);
+                origins.delete(step.id);
+                navigation.delete(key);
+                navigation.delete(step.id+':portal:'+blockKey(stance)+':false');
+                activeNavigation=null;
+                return idle('This empty portal site is unreachable. Look for another opening.');
+              }
+            }
+            return {...result,reason:excavate?'Open a supported route to the portal work area.':'Walk to the portal work area.'};
+          }
+        }
+      }
+      return plan.actions.length ? act(plan.actions[0].skill, plan.actions[0].args, "Build the Nether portal and verify its interior.") : idle(plan.reason);
     }
     if (step.type === 'travel') {
       const afterDragon = definition.steps[index - 1]?.type === 'dragon' && step.dimension === 'minecraft:overworld';
@@ -188,17 +293,48 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       const distanceTo = b => Math.hypot(b.position.x-o.self.position.x,b.position.y-o.self.position.y,b.position.z-o.self.position.z);
       const portal = blocks.filter(b => b.name === expected && (!getBlock?.(b.position) || nameAt(b.position) === expected))
         .sort((a,b)=>distanceTo(a)-distanceTo(b))[0];
-      if (portal) return act('enterPortal', { ...portal.position, dimension: step.dimension }, "Enter confirmed active portal.");
+      const enter = (p,reason) => {
+        if(navigationFactory&&expected==='minecraft:nether_portal'&&getBlock&&nameAt(p)===expected){
+          // Follow bounded segments to the sill. Hand the final jump to
+          // enterPortal only after confirming the active frame up close.
+          const entry={...p};
+          for(let i=0;i<21&&nameAt({...entry,y:entry.y-1})===expected;i++)entry.y--;
+          const here=o.self.position;
+          if(Math.hypot(entry.x-here.x,entry.z-here.z)>5||Math.abs(entry.y-here.y)>2){
+            const site=[...origins.values()].find(s=>s.dimension===o.dimension&&s.origin.y+1===entry.y&&
+              [1,2].some(i=>s.origin.x+(s.axis==='x'?i:0)===entry.x&&s.origin.z+(s.axis==='z'?i:0)===entry.z));
+            const pad=site&&portalWorkPosition(site,here,getBlock);
+            const target=pad||entry;
+            // Only a previously selected build site may reuse the protected
+            // excavation fallback used during construction. Never dig toward
+            // an arbitrary sampled portal or an unconfirmed coordinate.
+            for(const excavate of pad?[false,true]:[false]){
+              const key=step.id+':approach:'+blockKey(target)+':'+excavate;
+              if(!navigation.has(key)){
+                for(const k of navigation.keys())if(k.startsWith(step.id+':approach:')&&k.endsWith(':'+excavate))navigation.delete(k);
+                navigation.set(key,navigationFactory({id:key,type:'navigate',position:target,range:pad?0:2,bridge:false,excavate}));
+              }
+              activeNavigation=navigation.get(key);
+              const move=activeNavigation.react(o);
+              if(!move){activeNavigation=null;break;}
+              if(!move.action&&activeNavigation.snapshot?.().status==='blocked'&&!excavate&&pad)continue;
+              return {...move,reason:move.action?'Follow a verified segment toward the active portal.':move.reason};
+            }
+          }
+        }
+        return act('enterPortal',{...p,dimension:step.dimension},reason);
+      };
+      if (portal) return enter(portal.position,"Enter confirmed active portal.");
       const remembered = [...portals.values()].filter(b => b.dimension === o.dimension && b.name === expected).sort((a,b)=>Math.hypot(a.position.x-o.self.position.x,a.position.z-o.self.position.z)-Math.hypot(b.position.x-o.self.position.x,b.position.z-o.self.position.z))[0];
       if (remembered) {
         const p=remembered.position, actual=getBlock?.(p);
         if(expected==='minecraft:nether_portal'&&actual&&nameAt(p)!==expected){
           const frame=observedNetherPortalFrame({interior:p,getBlock});
-          if(frame&&(inv['minecraft:flint_and_steel']||0)>0)return act('ignitePortal',{origin:frame.origin,axis:frame.axis},"Relight the entire back-up frame view.");
+          if(frame&&(inv['minecraft:flint_and_steel']||0)>0)return act('ignitePortal',{origin:frame.origin,axis:frame.axis,...(frame.compact?{compact:true}:{})},"Relight the entire back-up frame view.");
           if(Math.hypot(p.x-o.self.position.x,p.y-o.self.position.y,p.z-o.self.position.z)<8)return idle("The reverse portal has been destroyed or destroyed; A whole frame and a light is required for recovery.");
         }
         // Never enter an old coordinate without confirming the current block.
-        if (actual && nameAt(p) === expected && Math.hypot(p.x-o.self.position.x,p.y-o.self.position.y,p.z-o.self.position.z)<=96) return act('enterPortal', {...p,dimension:step.dimension}, "Return to previously observed and retested portal.");
+        if (actual && nameAt(p) === expected && Math.hypot(p.x-o.self.position.x,p.y-o.self.position.y,p.z-o.self.position.z)<=96) return enter(p,"Return to previously observed and retested portal.");
         return explore(o,'surface',p);
       }
       if (exiting && Math.hypot(o.self.position.x, o.self.position.z) > 10) {
@@ -265,7 +401,10 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     state = { status: 'completed', current: null, completed: [...completed], reason: "All scenario conditions confirmed by observations." }; return idle(state.reason);
   } };
   return { reactor, snapshot: () => jsonCopy(state), definition: () => jsonCopy(definition),
-    exportMemory:()=>jsonCopy({schemaVersion:1,definition,completed,homeAnchor,homeTrail,portals:[...portals.values()],nether:{...memory?.nether,...Object.fromEntries([...nether].map(([id,r])=>[id,r.exportMemory()]))}}),
+    exportMemory:()=>jsonCopy({schemaVersion:1,definition,completed,homeAnchor,homeTrail,
+      shelters:[...shelters].map(([id,{blueprint,wood}])=>({id,origin:blueprint.origin,wood})),
+      portalSites:[...origins].map(([id,site])=>({id,...site})),
+      portals:[...portals.values()],nether:{...memory?.nether,...Object.fromEntries([...nether].map(([id,r])=>[id,r.exportMemory()]))}}),
     restart(){index=0;completed.length=0;resources.clear();navigation.clear();nether.clear();activeResource=null;activeNavigation=null;activeNether=null;state={status:'pending',current:definition.steps[0].id,completed:[],reason:"Rechecking of stock after loss of equipment."};},
     recordResult(event,action) { activeResource?.recordResult?.(event,action);activeNavigation?.recordResult?.(event,action);activeNether?.recordResult?.(event,action);if(definition.steps[index]?.type==='dragon')dragonCombat?.recordResult?.(event,action); } };
 }

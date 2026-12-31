@@ -1,17 +1,35 @@
 import minecraftData from 'minecraft-data';
 import protocol from 'minecraft-protocol';
+import {JAVA_RELEASES, JAVA_RELEASE_PROTOCOLS} from './java-route.js';
 
 export const NATIVE_VERSIONS=Object.freeze(['1.21','1.21.1']);
 export const OFFICIAL_VERSION_MANIFEST='https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
+export function schemaVersion(version) {
+  // minecraft-data can silently fall back to the wrong *minor* schema for missing patches.
+  const id=JAVA_RELEASE_PROTOCOLS[version];
+  if(!Number.isInteger(id))return version;
+  return protocol.supportedVersions.find(v=>JAVA_RELEASE_PROTOCOLS[v]===id && v===version)
+    ?? protocol.supportedVersions.find(v=>JAVA_RELEASE_PROTOCOLS[v]===id) ?? version;
+}
+// Only releases with two completed server trials appear in this snapshot.
+function verifiedRoute(version){
+  if(NATIVE_VERSIONS.includes(version))return 'direct';
+  return JAVA_RELEASES.includes(version)?'viaproxy':null;
+}
 export function versionSupport(version){
   let data=null;
-  try{data=minecraftData(version);}catch{/* Historical IDs can be ambiguous to the installed catalog. */}
+  try{data=minecraftData(schemaVersion(version));}catch{/* Historical IDs can be ambiguous to the installed catalog. */}
   const record=minecraftData.versions.pc.find(v=>v.minecraftVersion===version)||data?.version;
-  const transport=Boolean(data?.protocol&&(protocol.supportedVersions.includes(version)||protocol.supportedVersions.some(v=>minecraftData.versions.pc.find(r=>r.minecraftVersion===v)?.version===record?.version)));
-  return {version,known:Boolean(record),protocol:record?.version??null,catalog:Boolean(data?.itemsArray&&data?.blocksArray&&data?.recipes),transport,native:NATIVE_VERSIONS.includes(version),liveTested:version==='1.21.1'};
+  const viaProxy=JAVA_RELEASES.includes(version), wire=viaProxy?JAVA_RELEASE_PROTOCOLS[version]:record?.version??null;
+  const transport=Boolean(data?.protocol&&data.version?.version===wire&&(protocol.supportedVersions.includes(version)||protocol.supportedVersions.some(v=>minecraftData.versions.pc.find(r=>r.minecraftVersion===v)?.version===wire)));
+  return {version,known:viaProxy||Boolean(record),protocol:wire,catalog:Boolean(data?.itemsArray&&data?.blocksArray&&data?.recipes),transport,native:NATIVE_VERSIONS.includes(version),liveTested:NATIVE_VERSIONS.includes(version),verifiedRoute:verifiedRoute(version),viaProxy};
 }
 export function listVersionSupport(){
-  return ['26.3',...new Set([...NATIVE_VERSIONS,...protocol.supportedVersions].filter(v=>v!=='26.3'))].map(version=>({version,native:NATIVE_VERSIONS.includes(version),liveTested:version==='1.21.1',transport:protocol.supportedVersions.includes(version)||NATIVE_VERSIONS.includes(version)}));
+  const codecs=new Set(protocol.supportedVersions.map(v=>JAVA_RELEASE_PROTOCOLS[v]).filter(Number.isInteger));
+  return [...new Set([...JAVA_RELEASES].reverse().concat(protocol.supportedVersions))].map(version=>({
+    version,native:NATIVE_VERSIONS.includes(version),liveTested:NATIVE_VERSIONS.includes(version),verifiedRoute:verifiedRoute(version),viaProxy:JAVA_RELEASES.includes(version),
+    transport:protocol.supportedVersions.includes(version)||codecs.has(JAVA_RELEASE_PROTOCOLS[version])
+  }));
 }
 
 /** Discover official Java release IDs without claiming that their gameplay actions work. */

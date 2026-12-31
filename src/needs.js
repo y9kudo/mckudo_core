@@ -17,9 +17,14 @@ export function createNeedsReactor({foodThreshold=16,allowHunting=true,client,cl
     const raw=['chicken','rabbit','cod','salmon','potato'].find(n=>inv['minecraft:'+n]>0),fuel=['coal','charcoal',...Object.keys(inv).filter(n=>n.endsWith('_planks')).map(n=>n.replace(/^minecraft:/,''))].find(n=>inv['minecraft:'+n]>0);
     if(raw&&fuel&&(inv['minecraft:furnace']||(o.world?.sampledBlocks||[]).some(b=>b.name==='minecraft:furnace')))return action('smelt',{item:raw==='potato'?'baked_potato':'cooked_'+raw,count:1,input:raw,fuel,gather:false},"Prepare Food.");
     if((o.drops||[]).some(d=>safeFood.some(f=>d.item==='minecraft:'+f)))return {action:null,reason:"First, pick up the observed food."};
-    const p=o.self?.position,prey=allowHunting&&p&&(o.entities||[]).filter(e=>e.kind!=='player'&&['cow','pig','sheep','chicken','rabbit'].includes(e.name)&&e.isBaby!==true&&e.named!==true&&e.position&&e.visible!==false).map(e=>({...e,d:Math.hypot(e.position.x-p.x,e.position.y-p.y,e.position.z-p.z)})).filter(e=>e.d<=32).sort((a,b)=>a.d-b.d);
+    const p=o.self?.position,urgent=o.self.food<=10&&o.self.health<14;
+    const herd=allowHunting&&p?(o.entities||[]).filter(e=>e.kind!=='player'&&
+      ['cow','pig','sheep','chicken','rabbit'].includes(e.name)&&!e.isBaby&&!e.named&&e.position)
+      .map(e=>({...e,d:Math.hypot(e.position.x-p.x,e.position.y-p.y,e.position.z-p.z)}))
+      .filter(e=>e.d<=80).sort((a,b)=>a.d-b.d):[];
+    const prey=herd.filter(e=>e.d<=32&&e.visible!==false);
     for(const animal of prey||[]){
-      const next=action('combat',{entityId:animal.id,maxDistance:32,durationMs:400,retreatHealth:0},'Obtain food from an observed adult animal.');
+      const next=action('combat',{entityId:animal.id,maxDistance:32,durationMs:400,retreatHealth:0},'Obtain food from an observed adult animal.',urgent?85:60);
       if((failed.get(actionKey(next.action))??0)<=clock())return next;
     }
     const maturity={carrots:7,wheat:7,potatoes:7,beetroots:3};
@@ -32,6 +37,18 @@ export function createNeedsReactor({foodThreshold=16,allowHunting=true,client,cl
     }
     const emergency=['beetroot','potato'].find(n=>inv['minecraft:'+n]>0);
     if(emergency)return action('eat',{item:emergency},'Use available vegetables while seeking better food.',900);
+    // A distant herd is only a search hint. Walk toward it without edits,
+    // then reassess visibility, health and threats before entering combat.
+    if(urgent&&o.dimension==='minecraft:overworld'&&o.self.onGround!==false&&
+        !o.entities?.some(e=>e.hostile&&e.position&&p&&Math.hypot(e.position.x-p.x,e.position.y-p.y,e.position.z-p.z)<12)){
+      for(const e of herd){
+        if(e.d<=32||Math.abs(e.position.y-p.y)>8||e.visible===false&&e.visibilityReason!=='blocked')continue;
+        const {x,y,z}=e.position;
+        const next=action('navigate',{x:Math.floor(x),y:Math.floor(y),z:Math.floor(z),range:3,
+          bridge:false,excavate:false,sprintJump:false,maxDrop:2},'Look for food near a recently observed herd.',61);
+        if((failed.get(actionKey(next.action))??0)<=clock())return next;
+      }
+    }
     return {action:null,reason:'No observed safe food source.'};
   },attach(core){
     let active=null;

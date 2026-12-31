@@ -1,3 +1,5 @@
+import {learnOutcome} from './learning/outcome-replay.js';
+import {episodeHash} from './learning/episode-provenance.js';
 import {isTransientFailure} from './transient-failure.js';
 import {jsonCopy} from './config.js';
 import {createContextualNavigation} from './contextual-navigation.js';
@@ -18,7 +20,7 @@ const features=e=>{
  */
 export function createNeuralNavigator({worldId,learningRate=.025,memory,clock=Date.now}={}) {
   if(typeof worldId!=='string'||!worldId.trim()||worldId.length>128||!Number.isFinite(learningRate)||learningRate<=0||learningRate>.1)throw new Error("Neural navigation is needed worldId and learningRate (0,.1].");
-  let seed=712367,updates=0,samples=0,loss=0,cursor=0;
+  let seed=712367,updates=0,samples=0,loss=0;
   const random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return(seed>>>0)/4294967296;};
   let w=Array.from({length:HIDDEN},()=>Array.from({length:INPUTS},()=> (random()-.5)*.3)),b=Array(HIDDEN).fill(0),v=Array.from({length:HIDDEN},()=> (random()-.5)*.3),bias=-1;
   const replay=[],failed=new Map(),journal=[],seen=new Set(),predictions=new Map();
@@ -38,6 +40,11 @@ export function createNeuralNavigator({worldId,learningRate=.025,memory,clock=Da
     ({w,b,v,bias}=m.weights);samples=m.samples;updates=m.updates;
     if(!Array.isArray(m.replay)||m.replay.length>512||m.replay.some(s=>!Array.isArray(s.x)||s.x.length!==INPUTS||!finite(s.x)||s.x.some(n=>Math.abs(n)>1)||![0,1].includes(s.y)))throw new Error("The memory of the crossings is damaged.");
     replay.push(...m.replay);
+    if(m.episodeHashes!==undefined){
+      if(!Array.isArray(m.episodeHashes)||m.episodeHashes.length>2048||m.episodeHashes.some(id=>typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id)))
+        throw new Error('Invalid navigation episode history.');
+      for(const hash of m.episodeHashes)seen.add(hash);
+    }
     if(!Array.isArray(m.failed)||m.failed.length>256||m.failed.some(e=>typeof e.key!=='string'||e.key.length>300||!Number.isFinite(e.until)||!Number.isInteger(e.count)||e.count<1||e.count>32))throw new Error("Damaged memory failure.");
     // Old memories penalized every entrance to a destination. Keep their network,
     // but discard those over-broad bans when upgrading to directed transitions.
@@ -53,14 +60,15 @@ export function createNeuralNavigator({worldId,learningRate=.025,memory,clock=Da
       if(!['success','failure','cancelled'].includes(event.outcome))throw new Error("Unknown transition result.");
       if(event.outcome==='cancelled')return false;
       if(isTransientFailure(event.failureCode))return false;
-      if(event.id&&seen.has(event.id))return false;
+      const hash=event.id?episodeHash(String(event.id)):null;
+      if(hash&&seen.has(hash))return false;
       const x=features(event),y=Number(event.outcome==='failure'||event.healthAfter!=null&&event.healthAfter<(event.health??20));
       if(event.context){if(event.context.loaded===false)return false;contextual.record(x,event);}
-      if(event.id){seen.add(event.id);if(seen.size>2048)seen.delete(seen.values().next().value);}
+      if(hash){seen.add(hash);if(seen.size>2048)seen.delete(seen.values().next().value);}
       const k=key(event);prune();
       if(y){const count=Math.min(32,(failed.get(k)?.count||0)+1);failed.set(k,{count,until:clock()+Math.min(300000,15000*count)});if(failed.size>256)failed.delete(failed.keys().next().value);}else failed.delete(k);
-      const sample={x,y};replay.push(sample);if(replay.length>512)replay.shift();samples++;
-      train(sample);for(let i=0;i<Math.min(16,replay.length);i++){train(replay[cursor%replay.length]);cursor++;}
+      const sample={x,y};samples++;
+      learnOutcome(replay,sample,samples,512,16,train);
       journal.push({at:clock(),from:{...event.from},to:{...event.to},dimension:event.dimension,outcome:event.outcome,damage:y===1&&event.outcome==='success',reason:String(event.reason||'').slice(0,200)});if(journal.length>32)journal.shift();return true;
     },
     assess(event){
@@ -69,7 +77,7 @@ export function createNeuralNavigator({worldId,learningRate=.025,memory,clock=Da
       const cacheKey=x.join(',');if(!predictions.has(cacheKey)){predictions.set(cacheKey,forward(x).p);if(predictions.size>256)predictions.delete(predictions.keys().next().value);}const probability=predictions.get(cacheKey);return {failureProbability:probability,samples,trained:samples>=8,rememberedFailures:exact?.count||0,cost:(exact?12+exact.count:0)+(samples>=8?probability*6:0)};
     },
     snapshot(){prune();return {kind:'local-neural-network',architecture:'12-16-1',samples,updates,loss,rememberedFailures:failed.size,contextual:contextual.snapshot(),journal:structuredClone(journal)};},
-    export(){prune();return jsonCopy({schemaVersion:3,worldId,architecture:'12-16-1',samples,updates,weights:{w,b,v,bias},replay,failed:[...failed].map(([key,f])=>({key,...f})),contextual:contextual.export()},'neuralMemory',2*1024*1024);}
+    export(){prune();return jsonCopy({schemaVersion:3,worldId,architecture:'12-16-1',samples,updates,weights:{w,b,v,bias},replay,episodeHashes:[...seen],failed:[...failed].map(([key,f])=>({key,...f})),contextual:contextual.export()},'neuralMemory',2*1024*1024);}
   };
 }
 

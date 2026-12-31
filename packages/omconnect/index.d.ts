@@ -17,7 +17,7 @@ export declare function findMenuSlot(menu:MenuObservation,selector:{item?:string
 export interface SwimRouteOptions {start:Position;goal:Position;getBlock:(p:Position)=>NavigationBlock|null;signal?:AbortSignal;maxNodes?:number;maxDistance?:number;airTicks?:number;airReserveTicks?:number;ticksPerBlock?:number;waterBreathing?:boolean;}
 export interface SwimRouteResult {status:'planned'|'blocked';reason:string;mode?:'swim';waypoints:Position[];visited:number;cost?:number;airRemainingTicks?:number;}
 export interface VolumeResult {clear:boolean;reason:string;position?:Position;water?:boolean;submerged?:boolean;fraction?:number;submergedSamples?:number;samples?:number;}
-export declare const OMVECTORIZE:Readonly<{name:'OMVectorize';author:'y9kudo';version:string;versionName:'Version Arthas';displayVersion:'v1.0.0Arthas-beta3';modes:readonly string[];predictions:readonly string[]}>;
+export declare const OMVECTORIZE:Readonly<{name:'OMVectorize';author:'y9kudo';version:string;versionName:'Version Arthas';displayVersion:'v1.0.0Arthas-beta4';modes:readonly string[];predictions:readonly string[]}>;
 export declare function volumeClearance(options:{position:Position;getBlock:SwimRouteOptions['getBlock'];height?:number;radius?:number}):VolumeResult;
 export declare function traceVolume(options:{from:Position;to:Position;getBlock:SwimRouteOptions['getBlock'];height?:number;radius?:number}):VolumeResult;
 export declare function planSwimRoute(options:SwimRouteOptions):SwimRouteResult;
@@ -80,10 +80,16 @@ export declare class OMProtection {
 }
 export interface AuthCode {user_code:string;verification_uri:string;expires_in:number;}
 export interface AuthenticationState {mode:'offline'|'microsoft';status:'offline'|'pending'|'device-code'|'authenticated';profile:{name:string;uuid:string}|null;}
-export interface OMOptions { host?: string; port?: number; username?: string; version?: string; auth?: 'offline'|'microsoft'; profilesFolder?:string;authTimeoutMs?:number;onMsaCode?:(code:AuthCode)=>void;realms?:{realmId:number}; viewDistance?: number; humanizeMode?:boolean; movementStyle?:'natural'|'classic'; connectTimeoutMs?: number; fallSafety?:boolean; maxDrop?: number; fallHealthReserve?: number; maxFallDamage?: number; bridgeReserve?: number; bridgeItemValue?: (name: string,item: OMItem) => number; protection?:ProtectionOptions; }
+export interface JavaRoute {readonly mode:'direct'|'viaproxy';readonly version:string;readonly host:string;readonly port:number;readonly wireVersion:string;readonly wireHost:string;readonly wirePort:number;}
+export declare const JAVA_RELEASES:readonly string[];
+export declare const JAVA_RELEASE_PROTOCOLS:Readonly<Record<string,number>>;
+export declare function resolveJavaRoute(options?:OMOptions):JavaRoute;
+export declare function viaProxyArgs(options:OMOptions):string[];
+export declare function localJavaServerProperties(options?:OMOptions):Record<string,string|number|boolean>;
+export interface OMOptions { finishBasicPickaxes?:boolean; viaProxy?:{port:number}; host?: string; port?: number; username?: string; version?: string; auth?: 'offline'|'microsoft'; profilesFolder?:string;authTimeoutMs?:number;onMsaCode?:(code:AuthCode)=>void;realms?:{realmId:number}; viewDistance?: number; humanizeMode?:boolean; movementStyle?:'natural'|'classic'; connectTimeoutMs?: number; fallSafety?:boolean; maxDrop?: number; fallHealthReserve?: number; maxFallDamage?: number; bridgeReserve?: number; bridgeItemValue?: (name: string,item: OMItem) => number; protection?:ProtectionOptions; }
 export interface OMState { status: 'disconnected' | 'connecting' | 'ready' | 'dead'; entityId: number | null; position: Position | null; velocity: Position; yaw: number; pitch: number; onGround: boolean; health: number | null; food: number | null; dimension: string | null; gameMode: string | number | null; allowFlying?:boolean; creativeFlying?:boolean; flyingSpeed?:number; environment?: Environment; sleeping?: boolean; sprinting?: boolean; sneaking?:boolean; frozen?: boolean; horizontalCollision?: boolean; shield?:boolean;shieldAvailable?:boolean;shieldDisabled?:boolean; }
 export interface NavigationReplanEvent { code:'OCCUPIED'|'SUPPORT_CHANGED'; attempt:number; from:Position; goal:Position; }
-export interface OMMetrics { navigationReplans?:number; coordinationWaits?:number; packetsSent: number; corrections: number; actions: number; failures: number; maxTickMs: number; timing?: TickTimingSnapshot; navigation?: WorkSchedulerSnapshot; decoderWarnings: { message: string; at: number }[]; reactions: unknown[]; }
+export interface OMMetrics { segmentPreviews?:number; segmentPreviewHits?:number; navigationReplans?:number; coordinationWaits?:number; packetsSent: number; corrections: number; actions: number; failures: number; maxTickMs: number; timing?: TickTimingSnapshot; navigation?: WorkSchedulerSnapshot; decoderWarnings: { message: string; at: number }[]; reactions: unknown[]; }
 export interface OMItem { name: string; item: string; type: number; count: number; slot: number; raw: any; }
 export interface OMTime { timeOfDay:number|null; isDay:boolean|null; age:number|null; }
 export interface EyeFlight {entityId:string;dimension:string;launched:Position;origin:Position;end:Position;samples:number;at:number;}
@@ -91,14 +97,14 @@ export interface EndEvidence {exitPortal?:{confirmed:true;from:'minecraft:the_en
 export interface PillarArgs {count?:number;block?:string;}
 export interface PillarResult {ok:true;serverConfirmed:true;placed:(Position & {block:string})[];position:Position;}
 export interface OMSnapshot extends OMState { authentication:AuthenticationState; time:OMTime; equipment:ReturnType<OMInventory["equipment"]>; identity: typeof OMCONNECT; inventory: Record<string, number>; loadedChunks: number; metrics: OMMetrics; }
-export declare const OMCONNECT: Readonly<{ name: 'OMConnect'; version: '1.0.0-Arthas-beta3'; versionName: 'Version Arthas'; displayVersion: 'v1.0.0Arthas-beta3'; author: 'y9kudo'; apiVersion: 1; minecraftVersions: readonly string[]; authentication: readonly string[] }>;
+export declare const OMCONNECT: Readonly<{ name: 'OMConnect'; version: '1.0.0-Arthas-beta4'; versionName: 'Version Arthas'; displayVersion: 'v1.0.0Arthas-beta4'; author: 'y9kudo'; apiVersion: 1; minecraftVersions: readonly string[]; javaReleases: readonly string[]; authentication: readonly string[] }>;
 export declare const OM_SKILLS: readonly string[];
 export interface FallPolicy { health?:number; minHealthAfter?:number; maxDamage?:number; slowFalling?:boolean; sneaking?:boolean; }
 export interface FallAssessment { height:number; landing:string|null; estimatedDamage:number|null; healthAfter:number|null; survivable:boolean; allowed:boolean; reason:string; }
 export declare function assessFall(options:FallPolicy & {height:number;landing:NavigationBlock|null}):FallAssessment;
 export interface RouteStep {kind:'dig'|'bridge'|'walk'|'jump'|'drop';position:Position;block?:string;expected?:string;fall?:FallAssessment;}
-export interface RoutePlan {status:'planned'|'blocked';reason:string;steps:RouteStep[];visited:number;unknown:Position[];cost?:number;bridgeUsed?:number;fallDamage?:number;partial?:boolean;target?:Position;selectedGoal?:Position|null;goalCount?:number;failure?:ActionFailure;}
-export declare function planRoute(options:{start:Position;goal:Position;getBlock:(position:Position)=>NavigationBlock|null;occupied?:(position:Position)=>boolean;edgeCost?:(from:Position,to:Position,kind:RouteStep["kind"])=>number;range?:number;maxNodes?:number;maxDistance?:number;maxDrop?:number;fallPolicy?:FallPolicy;bridgeBudget?:number;bridgeBlock?:string;canDig?:(block:NavigationBlock,position:Position)=>boolean;canPlace?:(position:Position)=>boolean;allowPartial?:boolean;signal?:AbortSignal}):RoutePlan;
+export interface RoutePlan {budgetFallback?:boolean;status:'planned'|'blocked';reason:string;steps:RouteStep[];visited:number;unknown:Position[];cost?:number;bridgeUsed?:number;fallDamage?:number;partial?:boolean;target?:Position;selectedGoal?:Position|null;goalCount?:number;failure?:ActionFailure;}
+export declare function planRoute(options:{adaptive?:boolean;start:Position;goal:Position;getBlock:(position:Position)=>NavigationBlock|null;occupied?:(position:Position)=>boolean;edgeCost?:(from:Position,to:Position,kind:RouteStep["kind"])=>number;range?:number;maxNodes?:number;maxDistance?:number;maxDrop?:number;fallPolicy?:FallPolicy;bridgeBudget?:number;bridgeBlock?:string;canDig?:(block:NavigationBlock,position:Position)=>boolean;canPlace?:(position:Position)=>boolean;allowPartial?:boolean;signal?:AbortSignal}):RoutePlan;
 export interface RouteScheduling {sliceMs?:number;nodesPerSlice?:number;getRevision?:()=>unknown;scheduler?:WorkScheduler;}
 export interface GroundNavigationBackend {planGroundAsync(options:Parameters<typeof planRoute>[0]&{staticGeometry?:boolean},scheduling?:RouteScheduling):Promise<RoutePlan>;}
 export declare function planRouteAsync(options: Parameters<typeof planRoute>[0], scheduling?: RouteScheduling): Promise<RoutePlan>;
@@ -122,7 +128,8 @@ export declare class OMConnect {
   actionCoordinator?:ActionCoordinator;
   navigationCoordinator?:NavigationCoordinator;
   constructor(options?: OMOptions, components?: { createProtocolClient?: (options: Record<string, unknown>) => any; physics?: typeof stepPhysics;versionProfile?:OMVersionProfile;navigationBackend?:GroundNavigationBackend|null });
-  readonly options: Required<OMOptions>;
+  readonly route: JavaRoute;
+  readonly options: Required<Omit<OMOptions,'viaProxy'>> & Pick<OMOptions,'viaProxy'>;
   readonly registry: any;
   readonly dataLoaded: boolean;
   readonly recipeBook: WorldRecipeBook;
@@ -247,7 +254,7 @@ export declare class OMContainers {
   contents(): OMItem[];
   capacity(item: OMItem): number;
 }
-export declare function chooseMiningTool(registry: any, block: any, items: OMItem[], options?: { held?: OMItem | null; onGround?: boolean; preservePickaxeTier?: 1|2|3|4;requireHarvest?:boolean }): { item: OMItem | null; milliseconds: number; harvestable: boolean } | null;
+export declare function chooseMiningTool(registry: any, block: any, items: OMItem[], options?: { held?: OMItem | null; onGround?: boolean; preservePickaxeTier?: 1|2|3|4;requireHarvest?:boolean;finishBasicPickaxes?:boolean }): { item: OMItem | null; milliseconds: number; harvestable: boolean } | null;
 export interface AgentObservation { players: PlayerObservation[]; attention: { status: string; target: string | null; entityId?: string; errorDegrees?: number }; storage: StorageObservation[]; }
 export interface StorageIdentity { key: string; kind: string; positions: Position[]; }
 export interface StorageSearchOptions { radius?: number; count?: number; signal?: AbortSignal; }
@@ -269,7 +276,7 @@ export interface RecipeBookSnapshot {source:'server'|'waiting'|'version-catalog'
 export interface WorldRecipe {id:string;type:string;output:{item:string;count:number};ingredients:{choices:string[];count:number}[];station:string|null;executable:boolean;cells:{x:number;y:number;choices:string[]}[];reason:string;}
 export declare class WorldRecipeBook {constructor(registry:any);readonly received:boolean;readonly revision:number;ingest(packet:{recipes:any[]}):void;useVersionCatalog(announced?:number):void;recipesFor(item:string):WorldRecipe[];snapshot():RecipeBookSnapshot;}
 export declare const NATIVE_VERSIONS:readonly string[];
-export interface VersionSupport {version:string;known:boolean;protocol:number|null;catalog:boolean;transport:boolean;native:boolean;liveTested:boolean;}
+export interface VersionSupport {version:string;known:boolean;protocol:number|null;catalog:boolean;transport:boolean;native:boolean;liveTested:boolean;verifiedRoute:'direct'|'viaproxy'|null;viaProxy:boolean;}
 export declare function versionSupport(version:string):VersionSupport;
 export interface VersionAPI {version:string;support:VersionSupport;loadRegistry:()=>any;hasPacket:(name:string,direction?:'toServer'|'toClient')=>boolean;capabilities:()=>Record<string,boolean>;normalize:(name:string,packet:any)=>any;movement:(state:{position:Position;yaw:number;pitch:number;onGround:boolean;horizontalCollision?:boolean;eyeHeight?:number})=>{name:string;params:any};digging:(options:{position:Position;phase:'start'|'cancel'|'finish';face?:number;sequence?:number})=>{name:'block_dig';params:{status:number;location:Position;face:number;sequence?:number}};createTransport:(options:Record<string,unknown>)=>any}
 export declare function createVersionAPI(version:string):VersionAPI;
@@ -277,7 +284,7 @@ export declare function normalizeSlot(raw:any):any;
 export declare function registerVersionProfile(profile:OMVersionProfile):()=>boolean;
 export declare function resolveVersionProfile(version:string):OMVersionProfile|null;
 export declare function detectServerVersion(options?:{host?:string;port?:number;timeoutMs?:number}):Promise<{version:string;protocol:number;serverName:string;support:VersionSupport}>;
-export declare function listVersionSupport():Pick<VersionSupport,'version'|'native'|'liveTested'|'transport'>[];
+export declare function listVersionSupport():Pick<VersionSupport,'version'|'native'|'liveTested'|'verifiedRoute'|'transport'|'viaProxy'>[];
 export declare const OFFICIAL_VERSION_MANIFEST:'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 export interface OfficialJavaVersion extends VersionSupport {type:'release'|'old_beta'|'old_alpha'|'snapshot';releaseTime:string|null;}
 export declare function discoverOfficialJavaVersions(options?:{fetchImpl?:typeof fetch;includeLegacy?:boolean;includeSnapshots?:boolean}):Promise<OfficialJavaVersion[]>;

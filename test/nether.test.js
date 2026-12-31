@@ -14,6 +14,18 @@ const fixture=(targets={'blaze_rod':1},extra={})=>{
   return {blocks,client,o,r:createNetherReactor({client,catalog,targets,...extra})};
 };
 
+test('the first Nether step leaves the portal without entering lava or cutting a path',()=>{
+  const {blocks,o,r}=fixture();
+  for(const y of [64,65,66])blocks.set('0,'+y+',0',{...air,name:'nether_portal'});
+  blocks.set('0,63,0',solid('obsidian'));
+  blocks.set('1,64,0',{...air,name:'lava'});
+  const action=r.react(o).action;
+  assert.equal(action.skill,'navigate');
+  assert.deepEqual([action.args.x,action.args.y,action.args.z],[-1,64,0]);
+  assert.equal(action.args.bridge,false);
+  assert.equal(action.args.excavate,false);
+});
+
 test('Nether visit profile requires normal portal prerequisites, entry and a nonzero exploration goal',()=>{
   const scenario=validateScenario(netherVisitScenario()),portal=scenario.steps.findIndex(step=>step.type==='netherPortal'),travel=scenario.steps.findIndex(step=>step.type==='travel');
   assert.ok(scenario.steps.slice(0,portal).some(step=>step.targets?.['minecraft:diamond_pickaxe']===1&&step.targets?.['minecraft:obsidian']===14));assert.ok(travel>portal);
@@ -85,6 +97,24 @@ test('equipment keeps exactly one gold piece in the Nether but upgrades it in th
 test('gold nuggets are crafted instead of searching for unavailable raw gold in the Nether',()=>{
   const {client,o}=fixture();o.world.sampledBlocks=[{name:'minecraft:crafting_table',position:{x:2,y:64,z:0}}];o.inventory['minecraft:gold_nugget']=9;const r=createSurvivalReactor({client,catalog,targets:{gold_ingot:1},exploration:false});
   const result=r.react(o);assert.equal(result.action.skill,'craft');assert.equal(result.action.args.item,'minecraft:gold_ingot');
+});
+test('returning to a distant portal uses walking segments before the final entry',()=>{
+  const scenario={schemaVersion:1,name:'Return',steps:[{id:'enter',type:'travel',dimension:'minecraft:the_nether'}]};
+  const p={x:61,y:34,z:54},calls=[];
+  const getBlock=q=>q.x===61&&q.z===54&&q.y>=34&&q.y<=36?{name:'nether_portal'}:air;
+  const controller=createScenario({catalog,scenario,getBlock,navigationFactory:step=>{
+    calls.push(step);return {react:()=>({action:{skill:'navigate',args:{x:18,y:63,z:20}}})};
+  }});
+  const o={dimension:'minecraft:overworld',self:{position:{x:0,y:66,z:0}},inventory:{},world:{sampledBlocks:[{name:'minecraft:nether_portal',position:{...p,y:36}}]}};
+  assert.equal(controller.reactor.react(o).action.skill,'navigate');
+  o.world.sampledBlocks=[];
+  assert.equal(controller.reactor.react(o).action.skill,'navigate');
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0].position,p);
+  assert.equal(calls[0].excavate,false);
+  assert.equal(calls[0].bridge,false);
+  o.self.position={x:60,y:34,z:54};
+  assert.equal(controller.reactor.react(o).action.skill,'enterPortal');
 });
 test('a resumed scenario keeps its stage and Nether portal; restart rechecks equipment from the start',()=>{
   const definition={schemaVersion:1,name:'Roundtrip',steps:[{id:'gear',type:'resources',targets:{'minecraft:iron_sword':1}},{id:'rods',type:'blazeRods',count:1},{id:'back',type:'travel',dimension:'minecraft:overworld'}]};

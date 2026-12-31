@@ -10,7 +10,7 @@ const builder=new ProgramBuilder($('taskBlocks'),{onChange:program=>{if(!draft()
 function renderDraftStatus(){$('draftStatus').textContent=draft()?.dirty?'Unsaved changes':'Applied program';}
 function parseProgram(){const value=JSON.parse(draft()?.text||'null');if(Array.isArray(value))return value;if(!value||value.schemaVersion!==1||!Array.isArray(value.nodes))throw new Error('Program requires schemaVersion: 1, a name and nodes: [].');return value;}
 function renderEditor(){if(!draft())return;renderDraftStatus();$('taskCode').hidden=mode!=='code';$('programJS').hidden=mode!=='js';$('taskBlocks').hidden=mode!=='blocks';for(const [id,value]of [['blocksMode','blocks'],['codeMode','code'],['jsMode','js']])$(id).classList.toggle('active',mode===value);$('taskCode').value=draft().text;try{const program=parseProgram();if(Array.isArray(program)&&mode!=='code')throw new Error('Task dependency queues use JSON mode; their policies are preserved.');if(mode==='blocks')builder.load(program);if(mode==='js')$('programJS').value=programSource(program);}catch(error){message(error.message);if(mode==='blocks'){mode='code';renderEditor();}}}
-function choose(name){selected=name;settingsDirty=false;visionAbort?.abort();viewer?.setActive(false);inspected=null;$('addWaypoint').disabled=true;if(!drafts.has(name)){let document;try{document=tasksToProgram(agent()?.tasks||[]);}catch{document=agent()?.tasks||[];mode='code';}drafts.set(name,{text:JSON.stringify(document,null,2),dirty:false});}render();renderEditor();builder.setCatalog(catalogs.get(name)||[]);void refreshCatalog();void refreshVision();}
+function choose(name){eyeRequest?.abort();eyeRequest=null;clearEyes('Waiting for a live frame');selected=name;settingsDirty=false;visionAbort?.abort();viewer?.setActive(false);inspected=null;$('addWaypoint').disabled=true;if(!drafts.has(name)){let document;try{document=tasksToProgram(agent()?.tasks||[]);}catch{document=agent()?.tasks||[];mode='code';}drafts.set(name,{text:JSON.stringify(document,null,2),dirty:false});}render();renderEditor();builder.setCatalog(catalogs.get(name)||[]);void refreshCatalog();void refreshVision();}
 async function command(name,command,args){message('Running…');try{const response=await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json','X-Overmind-Token':token},body:JSON.stringify({name,command,args})});const result=await response.json();if(!response.ok)throw new Error(result.error||'Command failed.');message('Completed.');await refresh();return true;}catch(error){message(error.message);return false;}}
 async function refreshCatalog(){if(catalogLoading||!selected||catalogs.has(selected)||agent()?.state.status!=='ready')return;catalogLoading=true;const name=selected;try{const response=await fetch('/api/catalog?name='+encodeURIComponent(name));if(!response.ok)return;const data=await response.json();if(data.status==='ready'){catalogs.set(name,data.items);if(name===selected)builder.setCatalog(data.items);}}catch{}finally{catalogLoading=false;}}
 async function applyProgram(name=selected){try{const program=JSON.parse(drafts.get(name).text);if(await command(name,'tasks',{tasks:Array.isArray(program)?program:[{id:'visual-program',title:program.name,type:'program',program}]})){drafts.get(name).dirty=false;if(name===selected)renderDraftStatus();return true;}}catch(error){message(error.message);}return false;}
@@ -39,8 +39,82 @@ function render(){
 }
 async function refresh(){if(updating)return;updating=true;try{const response=await fetch('/api/state');if(!response.ok)throw new Error('Dashboard unavailable.');state=await response.json();token=state.token;if(!selected&&state.agents.length)choose((state.agents.find(a=>a.state.status==='ready')||state.agents[0]).name);else render();void refreshCatalog();$('lamp').className='online';$('connection').textContent='Connected to dashboard';}catch(error){$('lamp').className='';$('connection').textContent='Dashboard disconnected';}finally{updating=false;}}
 function textureStatus(textures){$('textureStatus').textContent=textures?.textures?`${textures.label} · ${textures.textures} textures · ${textures.models} models · local only`:'No textures loaded. Select your Minecraft client JAR or resource pack ZIP.';}
+let eyeRequest=null;
+let eyeView=null,eyePoint=null;
+function inspectEye(){
+  if(!eyeView)return;
+  const {width,height,focus,range}=eyeView.summary;
+  let sample=focus,distance=focus.distance;
+  if(eyePoint){
+    const [x,y]=eyePoint,offset=4*(y*width+x),raw=eyeView.raw;
+    const read=i=>raw.charCodeAt(i)+256*raw.charCodeAt(i+1);
+    sample=eyeView.legend[read(offset)];
+    distance=read(offset+2)/100;
+  }
+  $('eyePoint').textContent=eyePoint?'Pixel '+eyePoint.join(' × '):'Crosshair';
+  $('eyeFocus').textContent=sample.kind==='unknown'?'Unloaded terrain':sample.kind==='range'?'Clear to '+range+' m':
+    sample.name.replaceAll('_',' ')+' · '+distance.toFixed(2)+' m';
+}
+for(const id of ['eyeColor','eyeDepth']){
+  const canvas=$(id),clamp=(n,max)=>Math.max(0,Math.min(max-1,Math.floor(n)));
+  const pick=e=>{
+    if(!eyeView)return;
+    const r=canvas.getBoundingClientRect();
+    eyePoint=[clamp((e.clientX-r.left)*canvas.width/r.width,canvas.width),
+      clamp((e.clientY-r.top)*canvas.height/r.height,canvas.height)];
+    inspectEye();
+  };
+  canvas.onpointermove=canvas.onpointerdown=pick;
+  canvas.onblur=canvas.onpointerleave=()=>{eyePoint=null;inspectEye();};
+  canvas.onkeydown=e=>{
+    if(!eyeView||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape'].includes(e.key))return;
+    e.preventDefault();
+    const [x,y]=eyePoint??[Math.floor(canvas.width/2),Math.floor(canvas.height/2)];
+    eyePoint=e.key==='Escape'?null:[clamp(x+Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft'),canvas.width),
+      clamp(y+Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp'),canvas.height)];
+    inspectEye();
+  };
+}
+function drawEyes(id,bytes,channels){
+  const canvas=$(id),ctx=canvas.getContext('2d'),rgba=ctx.createImageData(canvas.width,canvas.height);
+  const raw=atob(bytes);
+  for(let p=0;p<canvas.width*canvas.height;p++){
+    for(let k=0;k<3;k++)rgba.data[p*4+k]=raw.charCodeAt(p*channels+(channels===1?0:k));
+    rgba.data[p*4+3]=255;
+  }
+  ctx.putImageData(rgba,0,0);
+}
+function clearEyes(message){
+  eyePoint=null;eyeView=null;
+  $('eyePoint').textContent='Crosshair';
+  for(const id of ['eyeColor','eyeDepth'])$(id).getContext('2d').clearRect(0,0,$(id).width,$(id).height);
+  $('eyeFocus').textContent=message;
+  $('eyeTargets').textContent='';
+  $('eyeGaps').textContent='';
+}
+async function refreshEyes(name){
+  if(eyeRequest)return;
+  const controller=new AbortController();
+  eyeRequest=controller;
+  try{
+    const result=await fetch('/api/eyes?'+new URLSearchParams({name}),{signal:controller.signal});
+    const frame=await result.json();
+    if(name!==selected||$('tab-vision').hidden)return;
+    if(!result.ok||frame.status!=='ready'){clearEyes('Waiting for a live frame');return;}
+    drawEyes('eyeColor',frame.color,3);
+    drawEyes('eyeDepth',frame.depth,1);
+    eyeView={summary:frame.summary,legend:frame.map.legend,raw:atob(frame.map.samples)};
+    inspectEye();
+    const {entities,hazards,unknownFraction,fov}=frame.summary;
+    const label=s=>s.name.replaceAll('_',' ')+' · '+s.distance.toFixed(1)+' m';
+    $('eyeTargets').textContent=[...hazards,...entities].slice(0,4).map(label).join(' / ')||'No targets or hazards in view';
+    $('eyeGaps').textContent=fov+'° view · '+Math.round(100*unknownFraction)+'% unknown';
+  }catch{if(name===selected&&!controller.signal.aborted)clearEyes('Camera unavailable');}
+  finally{if(eyeRequest===controller)eyeRequest=null;}
+}
 async function refreshVision(){
   if(document.hidden||visionLoading||!selected||$('tab-vision').hidden)return;visionLoading=true;const name=selected,controller=new AbortController();visionAbort=controller;
+  void refreshEyes(name);
   try{const params=new URLSearchParams({name,radius:$('visionRadius').value,down:$('visionDown').value,up:$('visionUp').value}),response=await fetch('/api/vision3d?'+params,{signal:controller.signal});const snapshot=await response.json();if(!response.ok)throw new Error(snapshot.error||'Could not read vision.');if(name!==selected||$('tab-vision').hidden)return;
     textureStatus(snapshot.textures);if(snapshot.status!=='ready'){$('visionEmpty').hidden=false;$('visionEmpty').textContent='Connect this agent to receive its world.';viewer?.setActive(false);return;}
     if(!viewer)viewer=new Vision3D($('vision3D'),{onMode:mode=>$('cameraMode').value=mode,onInspect:block=>{inspected=block;$('visionDetail').textContent=block.name+' · '+Object.values(block.position).join(' / ');$('blockProperties').textContent=Object.entries(block.properties||{}).map(([key,value])=>key+'='+value).join(' · ')||'No state properties';$('addWaypoint').disabled=false;},onStatus:stats=>$('visionStats').textContent=`${stats.blocks.toLocaleString()} blocks · ${stats.entities} entities · ${stats.waypoints} route steps${stats.steering?' · '+stats.steering:''}${stats.truncated?' · volume capped':''}`});

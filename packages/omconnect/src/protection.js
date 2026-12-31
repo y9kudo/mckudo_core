@@ -83,7 +83,12 @@ export class OMProtection {
       // untouchable. Foreign or changed structural anchors remain protected.
       // Lighting and inventory-driven station states do not change ownership.
       const ownStation=knownOwn&&/^(crafting_table|furnace|smoker|blast_furnace|smithing_table|brewing_stand)$/.test(name(neighbor))&&knownOwn.name===name(neighbor);
-      if (isStructureBlock(neighbor)&&!ownStation) return { allowed: false, reason: "There's a building nearby; Production prohibited.", evidence: q };
+      // A just-built causeway must not lock the bot out of the island.
+      // Require the matching server-confirmed state and a natural End stone face.
+      const ownBridge=dimension==='minecraft:the_end'&&name(block)==='end_stone'&&
+        ['cobblestone','cobbled_deepslate'].includes(name(neighbor))&&knownOwn?.name===name(neighbor)&&
+        Number.isInteger(knownOwn.stateId)&&knownOwn.stateId===neighbor.stateId;
+      if (isStructureBlock(neighbor)&&!ownStation&&!ownBridge) return { allowed: false, reason: "There's a building nearby; Production prohibited.", evidence: q };
     }
     return { allowed: true, reason: "No signs of construction found." };
   }

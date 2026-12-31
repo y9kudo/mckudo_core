@@ -4,32 +4,36 @@ const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]) && Math
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 /** Four by five frame. Corners provide placement supports for the upper row. */
-export function createNetherPortalBlueprint({ origin, axis = 'x' }) {
+export function createNetherPortalBlueprint({ origin, axis = 'x', compact = false }) {
+  if(typeof compact!=='boolean')throw new TypeError('compact must be boolean.');
   if (!point(origin) || !Object.values(origin).every(Number.isInteger) || !['x', 'z'].includes(axis)) throw new Error("Portal: whole origin.x/y/z and axis x or z.");
   const cells = [], interior = [];
   for (let y = 0; y < 5; y++) for (let u = 0; u < 4; u++) {
     const p = { x: origin.x + (axis === 'x' ? u : 0), y: origin.y + y, z: origin.z + (axis === 'z' ? u : 0) };
-    if (y === 0 || y === 4 || u === 0 || u === 3) cells.push({ ...p, block: 'minecraft:obsidian' }); else interior.push(p);
+    if (y === 0 || y === 4 || u === 0 || u === 3) {
+      const corner=(y===0||y===4)&&(u===0||u===3);
+      cells.push({...p,block:compact&&corner?'minecraft:cobblestone':'minecraft:obsidian'});
+    } else interior.push(p);
   }
-  return { schemaVersion: 1, id: 'nether-portal', origin: { ...origin }, axis, cells, air: interior };
+  return { schemaVersion: 1, id: 'nether-portal', origin: { ...origin }, axis, ...(compact?{compact}:{}), cells, air: interior };
 }
 export function planNetherPortal({ blueprint, blocks, inventory = {} }) {
-  const expected = createNetherPortalBlueprint({ origin: blueprint.origin, axis: blueprint.axis });
-  const frameReady = expected.cells.every(p => blocks[blockKey(p)] === 'minecraft:obsidian');
+  const expected = createNetherPortalBlueprint({ origin: blueprint.origin, axis: blueprint.axis, compact: blueprint.compact });
+  const frameReady = expected.cells.every(p => blocks[blockKey(p)] === p.block);
   if (frameReady && expected.air.every(p => blocks[blockKey(p)] === 'minecraft:nether_portal')) return { status: 'completed', actions: [], entrance: expected.air[0] };
   const plan = planConstruction(expected, { blocks, inventory });
   if (plan.status !== 'completed') return plan;
   if (!(inventory['minecraft:flint_and_steel'] > 0)) return { status: 'needs-materials', shortages: { 'minecraft:flint_and_steel': 1 }, actions: [] };
-  return { status: 'ready', actions: [{ skill: 'ignitePortal', args: { origin: expected.origin, axis: expected.axis } }] };
+  return { status: 'ready', actions: [{ skill: 'ignitePortal', args: { origin: expected.origin, axis: expected.axis, ...(expected.compact?{compact:true}:{}) } }] };
 }
 
 /** Recover a complete observed frame from one remembered interior cell, without hidden coordinates. */
 export function observedNetherPortalFrame({interior,getBlock}){
   if(!point(interior)||!Object.values(interior).every(Number.isInteger)||typeof getBlock!=='function')throw new Error("Portal frame: interior and getBlock.");
   const name=p=>{const b=getBlock(p);return b?.name?.replace(/^minecraft:/,'')||b?.id?.replace(/^minecraft:/,'')||null;};
-  for(const axis of ['x','z'])for(const u of [1,2])for(const y of [1,2,3]){
-    const origin={x:interior.x-(axis==='x'?u:0),y:interior.y-y,z:interior.z-(axis==='z'?u:0)},b=createNetherPortalBlueprint({origin,axis});
-    if(b.cells.every(p=>name(p)==='obsidian')&&b.air.every(p=>['air','cave_air','void_air','nether_portal'].includes(name(p))))return b;
+  for(const axis of ['x','z'])for(const u of [1,2])for(const y of [1,2,3])for(const compact of [false,true]){
+    const origin={x:interior.x-(axis==='x'?u:0),y:interior.y-y,z:interior.z-(axis==='z'?u:0)},b=createNetherPortalBlueprint({origin,axis,compact});
+    if(b.cells.every(p=>name(p)===p.block.slice(10))&&b.air.every(p=>['air','cave_air','void_air','nether_portal'].includes(name(p))))return b;
   }
   return null;
 }
@@ -92,7 +96,9 @@ export function dragonDecision(o) {
   if (o.endgame?.dragonDeath?.confirmed) return { mode: 'completed', reason: "The dragon's death occurred." };
   const self = o.self, entities = o.entities || [];
   if (!self?.position || self.health == null) return { mode: 'blocked', reason: "No agent status." };
-  const cloud = entities.find(e => e.name === 'area_effect_cloud' && dist(e.position, self.position) < (e.radius || 3) + 2);
+  const cloud = entities.find(e => e.name === 'area_effect_cloud' &&
+    Math.abs(e.position.y-self.position.y)<3&&
+    Math.hypot(e.position.x-self.position.x,e.position.z-self.position.z)<(e.radius||3)+2);
   if (cloud || self.health <= 8) return { mode: 'evade', target: cloud?.position, reason: cloud ? "Out of the Cloud of Damage." : "We need to restore health." };
   const crystals = entities.filter(e => e.name === 'end_crystal').sort((a, b) => dist(a.position, self.position) - dist(b.position, self.position));
   if (crystals.length) {
@@ -107,8 +113,19 @@ export function dragonDecision(o) {
   return { mode: 'dragon', entityId: dragon.id, reason: "Shots fired at a observed dragon in flight." };
 }
 
-export function createEndSafetyReactor() {
+export function createEndSafetyReactor({client}={}) {
   return { id: 'overmind:end-safety', apiVersion: 1, preempt: true, react(o) {
+    if(o.dimension==='minecraft:the_end'&&o.self?.position&&client){
+      const p=o.self.position;
+      const onPillar=client.pillarBlocks?.has(`${o.dimension}/${Math.floor(p.x)},${Math.round(p.y)-1},${Math.floor(p.z)}`);
+      const clouds=[...client.entities.values()].filter(e=>e.name==='area_effect_cloud'&&e.position&&
+        Math.abs(e.position.y-p.y)<3&&Math.hypot(e.position.x-p.x,e.position.z-p.z)<(e.metadata?.radius||3)+2);
+      if(clouds.length)return {action:onPillar?{skill:'descendPillar',args:{count:1}}:
+        {skill:'evade',args:{from:{...clouds[0].position},digEscape:false}},priority:1000,reason:'Move out of the observed dragon breath.'};
+      // The dragon policy controls close approaches to cages. An airborne
+      // tick during a jump-place is not a request to run off the pillar.
+      return {action:null,reason:'No nearby breath cloud. Keep the current supported approach.'};
+    }
     const decision = dragonDecision(o);
     return decision.mode === 'evade' && decision.target ? { action: { skill: 'evade', args: { from: decision.target } }, priority: 1000, reason: decision.reason } : { action: null, reason: "No observed immediate danger End." };
   } };

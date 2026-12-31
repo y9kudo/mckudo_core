@@ -56,7 +56,17 @@ export function createNavigationGoal({ client, position, range=1, bridge=true, e
       const available=bridge?Math.min(256,materials().reduce((n,b)=>n+b.count,0)):0;
       const token=signature(o,available);
       if(ready?.token!==token || ready?.isCurrent && !ready.isCurrent())ready=null;
-      if(ready?.error){if(clock()<ready.retryAt)return idle(ready.error);ready=null;}
+      if(ready?.error){
+        // A timed-out search has no route to lease. In an excavating climb
+        // try one independently checked stair instead of repeating a long
+        // search toward a waypoint that may have lost its support.
+        if(ready.timedOut&&!client.connectionAbort.signal.aborted){
+          const next=ascentDecision(start);
+          if(next)return next;
+        }
+        if(clock()<ready.retryAt)return idle(ready.error);
+        ready=null;
+      }
       if(!ready) {
         if(pending)return idle("Core is counting a safe path.");
         const view=readRouteWorld(client.world), revision=view.getRevision(), isCurrent=()=>view.getRevision()===revision;
@@ -65,8 +75,9 @@ export function createNavigationGoal({ client, position, range=1, bridge=true, e
         Promise.resolve().then(()=>planner({start,goal,range,getBlock:view.getBlock,occupied,maxDistance:32,maxNodes:4096,maxDrop:3,
           fallPolicy:{health:o.self.health??20,minHealthAfter:client.options?.fallHealthReserve??6,maxDamage:client.options?.maxFallDamage??6},
           bridgeBudget:bridge?Math.max(available,32):0,canPlace:p=>editDecision(client,'place',p).allowed,
-          canDig:excavate?routeCanDig(client):()=>false,edgeCost:groundCost(client,view.getBlock),allowPartial:true,signal}, {getRevision:view.getRevision}))
-          .then(plan=>{ready={token,plan,isCurrent};},error=>{ready={token,error:String(error.message),retryAt:clock()+1000,isCurrent};})
+          canDig:excavate?routeCanDig(client):()=>false,adaptive:excavate||bridge,edgeCost:groundCost(client,view.getBlock),allowPartial:true,signal}, {getRevision:view.getRevision}))
+          .then(plan=>{ready={token,plan,isCurrent};},error=>{ready={token,error:String(error.message),
+            timedOut:error.name==='TimeoutError'||signal.reason?.name==='TimeoutError',retryAt:clock()+1000,isCurrent};})
           .finally(()=>{if(pending===job)pending=null;client.emit('planningReady');});
         return idle("Core is counting a safe path.");
       }

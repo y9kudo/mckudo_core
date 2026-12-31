@@ -1,5 +1,21 @@
 import {createMinecraftBrain,createEquipmentReactor,createNightReactor,createHuntingReactor,createLootReactor,planRoute,shareTeamSupplies,teamSupplyTargets} from '../../overmindmc.js';
 import {createMinecraftAgent,defineMission} from '../../overmindmc.js';
+import {createGameAdvisor,eyeFramePNG,eyeFrameMap,fullExpeditionScenario} from '../../overmindmc.js';
+import {resolveJavaRoute,localJavaServerProperties,viaProxyArgs} from '../../omconnect/index.js';
+const translated={version:'1.16.5',auth:'offline' as const,host:'127.0.0.1',port:25565,viaProxy:{port:25566},finishBasicPickaxes:true};
+resolveJavaRoute(translated).wireVersion;
+viaProxyArgs(translated).join(' ');
+localJavaServerProperties(translated);
+const advisor=createGameAdvisor({provider:'local',vision:'eyes',model:'example',maxCalls:1,autoPrioritize:false});
+const viewer=createMinecraftAgent({name:'Lens',worldId:'lens',connection:translated,brainOptions:{advisor}});
+const image=viewer.see({width:97,height:55});
+if(image.status==='ready'){
+  image.palette[image.labels[0]].name;
+  eyeFramePNG(image,{depth:true});
+  eyeFrameMap(image).legend[0].kind;
+}
+void viewer.planGoal('Gather four logs').then(s=>s?.steps.length);
+void viewer.close();
 const simple=createMinecraftAgent({worldId:'types-simple',name:'Atlas',brainOptions:{storage:false}});
 simple.mission([{get:'#logs',count:8},{craft:'stone_pickaxe'},{go:{x:30,y:64,z:0},bridge:true}]);
 simple.get('#stone',16);simple.craft('furnace');simple.goTo({x:0,y:64,z:0},{bridge:true,excavate:false});
@@ -8,6 +24,10 @@ simple.run({schemaVersion:1,name:'Wood',steps:[{id:'wood',type:'resources',targe
 void simple.pause();void simple.close();
 import {createOMConnect} from '../../omconnect/index.js';
 const client=createOMConnect();
+const expedition=createEndExpedition({client,worldId:'test',scenario:fullExpeditionScenario({compactPortal:true}),
+  manageSpoil:true,recoverDrops:true,deathMemory:null,advisor});
+expedition.deathMemory()?.position;
+expedition.controller.exportMemory().portalSites?.[0]?.axis;
 const brain=createMinecraftBrain({client,worldId:'types',equipment:true,night:{retryMs:10000},hunting:{targets:{leather:4},prepareWool:true}});
 createNightReactor().attach(brain);createHuntingReactor().attach(brain);createEquipmentReactor();createLootReactor();
 client.inventory.ownedCount('diamond_helmet');client.inventory.equipment().head?.item;

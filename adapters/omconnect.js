@@ -3,6 +3,7 @@ import { catalogFromMinecraftData } from '../src/catalog.js';
 import { createBlockTaxonomy } from '../src/taxonomy.js';
 import { isStorageBlock } from '../packages/omconnect/src/containers.js';
 import {createPerceptionTracker} from '../src/perception-tracker.js';
+import {createEyeSensor} from '../src/eye-camera.js';
 import {createEntitySensor,hostileEntity} from '../src/entity-perception.js';
 import {shieldFaces} from '../packages/omconnect/src/combat.js';
 import {usingRangedWeapon} from '../packages/omconnect/src/shield-threats.js';
@@ -21,11 +22,17 @@ export function createOMAdapter(client, { catalog = catalogFromMinecraftData(cli
   for (const selector of trackedBlocks.filter(s => s.startsWith('#'))) client.world.registerClass(selector.slice(1), taxonomy.members(selector.slice(1)));
   const tracked=new Set(names);
   const reservedGroups=[['logs',32],['ores',48],['crops',16],['beds',16]].map(([group,count])=>({names:taxonomy.members(group).filter(n=>tracked.has(n)),count})).filter(g=>g.names.length);
+  // These deposits are rare, and do not belong to the ore tag. Keep each
+  // budget independent of ubiquitous stone, gravel pockets and ore seams.
+  for(const name of ['minecraft:obsidian','minecraft:gravel']){
+    if(tracked.has(name))reservedGroups.push({names:[name],count:32});
+  }
   // Item IDs are fixed for this connected registry. Keep explicit zero counts without
   // cloning every catalog record (including metadata) on every observation.
   const emptyInventory = Object.fromEntries(catalog.items().map(i => [i.id, 0]));
   let cached = null;
   const tracker=perception===false?null:createPerceptionTracker(perception),sensor=createEntitySensor(client,{radius:searchRadius,...perception,tracker});
+  const eyes=perception===false||perception.eyes===false?null:createEyeSensor(client,perception.eyes);
   let detach=null;
   const activate=()=>{
     if(detach)return;const cleanups=[],on=(target,event,listener)=>{if(typeof target?.on!=='function')return;target.on(event,listener);cleanups.push(()=>target.removeListener(event,listener));};
@@ -53,7 +60,7 @@ export function createOMAdapter(client, { catalog = catalogFromMinecraftData(cli
     return {dimension:client.state.dimension,self:{entityId:client.state.entityId,velocity:{...client.state.velocity},position:{...p},health:client.state.health,food:client.state.food,shield:client.inventory.slots[45]?.name==='shield',shieldAvailable:client.inventory.slots[45]?.name==='shield'||client.inventory.count('shield')>0,shieldDisabled:performance.now()<(client.shieldDisabledUntil||0)},entities,inventory,combat:{attackers:sensed.attackers},perception:{...sensed.metrics,...(tracker?{events:tracker.snapshot()}: {})}};
   };
   return {
-    perception:tracker,
+    perception:tracker, eyes,
     describe: () => ({ protocolVersion: 1, perceptionVersion: 1, kind: 'omconnect', loader: 'vanilla', minecraftVersion: client.options.version, skills: client.describe().skills }),
     subscribeUrgent(listener) {
       activate();
@@ -87,6 +94,11 @@ export function createOMAdapter(client, { catalog = catalogFromMinecraftData(cli
       const native = client.observe(), t = threats(), present = new Set(cached.blocks.map(b => b.name)), inventory = { ...emptyInventory };
       Object.assign(inventory, native.inventory); t.self.environment = native.self.environment ?? null; t.self.freeInventorySlots = native.self.freeInventorySlots;
       t.self.sleeping=client.state.sleeping??false;
+      if(eyes){
+        t.eyes=eyes.read();
+        const screen=new Map(t.eyes.entities.map(e=>[e.id,e]));
+        for(const e of t.entities)e.onScreen=screen.get(e.id)??null;
+      }
       return normalizeObservation({ ...t, time:native.time, endgame:native.endgame, inventory, equipment:native.equipment, players: native.players, attention: native.attention, storage: native.storage, world: { dimension: client.state.dimension, sampledBlocks: cached.blocks.map(b => ({ ...b, properties: client.world.blockAt(b.position)?.getProperties() || {} })),
         nearbyBlocks: Object.fromEntries(names.map(n => [n.startsWith('minecraft:') ? n : 'minecraft:' + n, present.has(n.startsWith('minecraft:') ? n : 'minecraft:' + n) ? true : null])),
         storages:cached.storages, searchRadius, loadedChunks: client.world.columns.size, scanTruncated: cached.truncated },
@@ -94,6 +106,6 @@ export function createOMAdapter(client, { catalog = catalogFromMinecraftData(cli
     },
     execute: (action, { signal, priority = 0 }) => client.execute(action, { signal, priority }),
     ...(verifyResults?{verifyAction:(action,context)=>verifyMinecraftAction(client,action,context)}:{}),
-    dispose() { cached = null;detach?.();sensor.clear();tracker?.clear(); }
+    dispose() { cached = null;detach?.();sensor.clear();tracker?.clear();eyes?.clear(); }
   };
 }

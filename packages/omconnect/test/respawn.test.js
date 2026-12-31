@@ -7,6 +7,8 @@ test('dead login remains observable; explicit respawn waits for world, position 
   const packets=[];protocol.write=(name,p)=>{packets.push({name,p});if(name==='client_command')queueMicrotask(()=>{
     protocol.emit('respawn',{worldState:{name:'minecraft:overworld',gamemode:0}});
     protocol.emit('position',{x:5,y:64,z:5,yaw:0,pitch:0,flags:0,teleportId:2});
+    assert.equal(packets.filter(p=>p.name==='teleport_confirm'&&p.p.teleportId===2).length,1);
+    assert.equal(packets.filter(p=>p.name==='position_look').length,0);
     assert.notEqual(c.state.status,'ready');protocol.emit('update_health',{health:20,food:20});
   });};
   const c=new OMConnect({}, {createProtocolClient:()=>protocol});c.world.columnAt=()=>({});
@@ -15,6 +17,9 @@ test('dead login remains observable; explicit respawn waits for world, position 
   c.state.sleeping=true;c.selfMetadata={pose:2};
   const old=c.connectionAbort;const result=await c.respawn();assert.equal(result.status,'ready');assert.equal(result.health,20);assert.equal(old.signal.aborted,true);assert.notEqual(old,c.connectionAbort);
   assert.equal(c.state.sleeping,false);assert.deepEqual(c.selfMetadata,{});
+  c.sendPosition();
+  const movement=packets.find(p=>p.name==='position_look');
+  assert.deepEqual([movement.p.x,movement.p.y,movement.p.z],[5,64,5]);
   assert.equal(packets.filter(p=>p.name==='client_command').length,1);assert.equal(c.entities.size,0);await c.close();
 });
 test('respawn rejects living clients and already cancelled requests',async()=>{

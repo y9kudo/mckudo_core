@@ -37,8 +37,17 @@ export function createDefenseReactor({ attackPlayers = false, retaliationHits = 
       const threats = observation.entities.map(e => ({ ...e, distance: e.position ? Math.hypot(e.position.x - p.x, e.position.y - p.y, e.position.z - p.z) : Infinity }))
         .filter(e => e.distance <= maxChaseDistance && (e.kind !== 'player' && e.hostile === true && e.visible !== false && e.distance <= dangerRadius || (e.kind !== 'player' || attackPlayers && !trusted.has(e.username?.toLowerCase())) &&
           (observation.combat?.attackers || []).some(a => a.entityId === e.id && recentHits(a) >= (e.kind === 'player' ? retaliationHits : 1) && clock() - a.lastHitAt >= 0 && clock() - a.lastHitAt <= retaliationWindowMs)))
-        .sort((a, b) => a.distance - b.distance);
+        .sort((a, b) => threatCost(a)-threatCost(b)||a.distance-b.distance);
       const target = threats[0];
+      // Prefer a closing, centered target only when distance is comparable.
+      // Never discount a point-blank threat or a creeper outside the camera.
+      function threatCost(e){
+        if(e.distance<3||e.name==='creeper')return e.distance;
+        const v=e.onScreen;
+        if(!v||e.visible!==true||!Number.isFinite(v.x))return e.distance;
+        const lead=Math.min(.4,Math.max(0,Number.isFinite(v.closingSpeed)?v.closingSpeed:0)*.12);
+        return Math.max(3,e.distance-.3*(1-Math.min(1,Math.abs(v.x-.5)*2))-lead);
+      }
       if (!target) return { action: null, reason: "No confirmed threats." };
       const retreat = observation.self.health == null || observation.self.health <= retreatHealth || target.name === 'creeper';
       return { priority: 1000, action: { skill: retreat ? 'flee' : 'attack', args: { entityId: target.id, maxDistance: maxChaseDistance } },

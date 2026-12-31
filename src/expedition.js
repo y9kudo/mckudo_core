@@ -1,3 +1,4 @@
+import {createDeathRecovery} from './death-recovery.js';
 import {isTransientFailure} from './transient-failure.js';
 import {createScenario} from './scenario.js';
 import {catalogFromMinecraftData} from './catalog.js';
@@ -5,6 +6,8 @@ import {createMinecraftBrain} from './minecraft-brain.js';
 import {createSurvivalReactor} from './survival-brain.js';
 import {isAir,isFullBlock,isHazard} from './navigation.js';
 import {createDragonPolicy} from './dragon-brain.js';
+import {createMiningSpoilReactor} from './mining-spoil.js';
+import {createEndSafetyReactor} from './endgame.js';
 import {createExplorationPlanner} from './exploration-planner.js';
 import {createCampaignJournal} from './campaign-journal.js';
 import {createNetherReactor,NETHER_TRACKED_BLOCKS} from './nether.js';
@@ -49,8 +52,15 @@ export function dragonExpeditionScenario(){
 }
 
 /** Complete campaign definition, including a reusable multi-resource Nether objective. */
-export function fullExpeditionScenario({returnHome=false}={}){
+export function fullExpeditionScenario({returnHome=false,compactPortal=false}={}){
   const scenario=dragonExpeditionScenario();scenario.name='OvermindMC: fresh spawn to the Ender Dragon';
+  if(typeof compactPortal!=='boolean')throw new TypeError('compactPortal must be boolean.');
+  if(compactPortal){
+    const stock=scenario.steps.find(s=>s.id==='portal-materials').targets;
+    stock['minecraft:obsidian']=10;
+    stock['minecraft:cobblestone']=4;
+    scenario.steps.find(s=>s.type==='netherPortal').compact=true;
+  }
   Object.assign(scenario.steps[0].targets,{'#logs':8,'minecraft:crafting_table':1});
   const home=scenario.steps.splice(scenario.steps.findIndex(s=>s.id==='first-shelter'),1)[0];
   scenario.steps.splice(scenario.steps.findIndex(s=>s.id==='iron-equipment')+1,0,home);
@@ -90,8 +100,14 @@ function strongholdSearch(client){
   };
 }
 
-export function createEndExpedition({client,worldId,scenario=endExpeditionScenario(),config={},cognitionMemory,neuralMemory,checkpoint,clock=Date.now}={}){
+export function createEndExpedition({client,worldId,advisor,manageSpoil=false,recoverDrops=false,deathMemory,scenario=endExpeditionScenario(),config={},cognitionMemory,neuralMemory,checkpoint,clock=Date.now}={}){
   if(!client?.registry)throw new Error("Expedition needs a client OMConnect.");
+  if(typeof manageSpoil!=='boolean')throw new TypeError('manageSpoil must be boolean.');
+  const reserves={};
+  for(const step of scenario.steps)for(const [name,count] of Object.entries(step.targets??{}))reserves[name]=Math.max(reserves[name]||0,count);
+  if(typeof recoverDrops!=='boolean')throw new TypeError('recoverDrops must be a boolean.');
+  const recovery=recoverDrops?createDeathRecovery({client,clock,memory:deathMemory}):null;
+  const spoil=manageSpoil?createMiningSpoilReactor({client,clock,targets:reserves}):null;
   const catalog=catalogFromMinecraftData(client.registry,{recipeBook:client.recipeBook}),failures=new Map(),dragonCombat=createDragonPolicy({client});
   const explorer=createExplorationPlanner({world:client.world,onReady:()=>client.emit('planningReady')});
   let brain;
@@ -119,9 +135,18 @@ export function createEndExpedition({client,worldId,scenario=endExpeditionScenar
     const failed=failures.get(failureKey(o.dimension,decision.action));
     return failed&&failed.until>clock()?{action:null,reason:"Pause after a mistake: "+failed.reason}:decision;
   };
-  brain=createMinecraftBrain({client,worldId,computation:{planner:explorer},config:{actionTimeoutMs:60000,...config},survival:false,storage:false,night:{},loot:{radius:8,stockLimits:{'minecraft:dirt':0,'minecraft:egg':0}},cognition:{memory:cognitionMemory},neural:{memory:neuralMemory},
-    defense:{attackPlayers:false},hunting:{foodReserve:6,radius:16,targets:{},prepareWool:true},reactors:[controller.reactor],
+  brain=createMinecraftBrain({client,worldId,advisor,computation:{planner:explorer},config:{actionTimeoutMs:60000,...config},survival:false,storage:false,night:{},loot:{radius:8,stockLimits:{'minecraft:dirt':0,'minecraft:egg':0,'minecraft:cobblestone':144,'minecraft:cobbled_deepslate':64,'minecraft:granite':0,'minecraft:diorite':0,'minecraft:andesite':0,'minecraft:tuff':0,'minecraft:clay_ball':0,...(manageSpoil?{'minecraft:netherrack':0,'minecraft:moss_block':0}:{}),'minecraft:iron_bars':0,'minecraft:end_stone':0,'minecraft:gravel':16}},cognition:{memory:cognitionMemory},neural:{memory:neuralMemory},
+    defense:{attackPlayers:false},hunting:{foodReserve:6,radius:16,targets:{},prepareWool:true},reactors:[createEndSafetyReactor({client}),...(spoil?[spoil]:[]),...(recovery?[recovery]:[]),controller.reactor],
     adapterOptions:{trackedBlocks:['#logs','#ores','#workstations','#crops','stone','cobblestone','deepslate','cobbled_deepslate','blackstone','obsidian','gravel','end_portal','end_portal_frame',...NETHER_TRACKED_BLOCKS].filter(n=>n.startsWith('#')||client.registry.blocksByName[n])}});
+  if(recovery){
+    let detach;
+    const release=()=>{detach?.();detach=undefined;client.off('end',release);};
+    const attach=()=>{if(!detach){detach=recovery.attach(brain);client.once('end',release);}};
+    const start=brain.start.bind(brain),stop=brain.stop.bind(brain);
+    brain.start=(...args)=>{attach();return start(...args);};
+    brain.stop=async()=>{try{return await stop();}finally{release();}};
+    attach();
+  }
   let current=null,currentDimension=null;
   brain.on('action:start',e=>{current=e.id===controller.reactor.id?e.action:null;currentDimension=client.state.dimension;});
   brain.on('action:finish',e=>{
@@ -133,5 +158,5 @@ export function createEndExpedition({client,worldId,scenario=endExpeditionScenar
     else if(e.outcome==='success')failures.delete(key);
     if(failures.size>256)failures.delete(failures.keys().next().value);current=null;
   });
-  return {brain,controller,snapshot:()=>({scenario:controller.snapshot(),progress:journal.observe({scenario:controller.snapshot(),self:client.state,inventory:client.inventory.snapshot(),endgame:client.endgame}),dragon:dragonCombat.snapshot(),failures:structuredClone([...failures.values()])})};
+  return {brain,controller,deathMemory:()=>recovery?.snapshot()??null,snapshot:()=>({scenario:controller.snapshot(),progress:journal.observe({scenario:controller.snapshot(),self:client.state,inventory:client.inventory.snapshot(),endgame:client.endgame}),dragon:dragonCombat.snapshot(),failures:structuredClone([...failures.values()])})};
 }

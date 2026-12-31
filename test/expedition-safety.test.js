@@ -1,0 +1,203 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createOMConnect,miningTime} from '../omconnect/index.js';
+import {createDragonPolicy,createEndSafetyReactor} from '../overmindmc.js';
+import {cloudEscape} from '../packages/omconnect/src/cloud-escape.js';
+import {consumeNavigationRoute} from '../packages/omconnect/src/route-lease.js';
+import {OMProtection} from '../packages/omconnect/src/protection.js';
+import {createMiningSpoilReactor} from '../src/mining-spoil.js';
+import {safeEndermanAngles,endermanGazeRisk} from '../packages/omconnect/src/enderman-gaze.js';
+import {planEndLanding} from '../src/end-landing.js';
+import {planIslandPearl} from '../packages/omconnect/src/fall-safety.js';
+import {planCanopyExit} from '../src/canopy-exit.js';
+import {chooseMiningTool} from '../packages/omconnect/src/equipment.js';
+import {createNetherPortalBlueprint,planNetherPortal,fullExpeditionScenario,observedNetherPortalFrame,billOfMaterials,blockKey,validateScenario} from '../overmindmc.js';
+
+const air={name:'air',shapes:[],boundingBox:'empty'},stone={name:'end_stone',shapes:[[0,0,0,1,1,1]],boundingBox:'block',hardness:3,diggable:true};
+const dimension='minecraft:the_end';
+test('tier-only material records use the validated pickaxe speed for obsidian and ore',()=>{
+  const {registry:r}=createOMConnect(),tool=name=>({type:r.itemsByName[name].id});
+  const obsidian=r.blocksByName.obsidian;
+  assert.deepEqual(miningTime(r,obsidian,tool('diamond_pickaxe')),{milliseconds:9450,harvestable:true});
+  assert.equal(miningTime(r,obsidian,tool('iron_pickaxe')).harvestable,false);
+  assert.ok(miningTime(r,r.blocksByName.iron_ore,tool('stone_pickaxe')).milliseconds<1500);
+});
+test('finishing basic picks is opt-in and never spends the last use of upgraded or modified tools',()=>{
+  const {registry:r}=createOMConnect();
+  const pick=name=>({type:r.itemsByName[name].id,name,raw:{components:[{type:'damage',data:r.itemsByName[name].maxDurability-1}]}});
+  const stone=pick('stone_pickaxe'),wood=pick('wooden_pickaxe'),diamond=pick('diamond_pickaxe');
+  const choose=(items,enabled,block='stone')=>chooseMiningTool(r,r.blocksByName[block],items,{finishBasicPickaxes:enabled});
+  assert.equal(choose([stone],false),null);
+  assert.equal(choose([stone],true).item,stone);
+  assert.equal(choose([wood],true).item,wood);
+  assert.equal(choose([wood],true,'iron_ore'),null);
+  assert.equal(choose([stone],true,'dirt').item,null);
+  assert.equal(choose([diamond],true),null);
+  stone.raw.components.push({type:'custom_name',data:'Saved'});
+  assert.equal(choose([stone],true),null);
+  assert.throws(()=>createOMConnect({finishBasicPickaxes:'yes'}),/boolean/);
+});
+const crystal={id:'9',name:'end_crystal',position:{x:-24.5,y:78,z:.5}};
+function setup(){
+  const c=createOMConnect(),p={x:.5,y:60,z:.5};
+  Object.assign(c.state,{status:'ready',position:p,onGround:true,dimension,health:20,food:20});
+  c.inventory.items=()=>[{name:'cobblestone',count:32,slot:36}];
+  const o={dimension,self:{position:p,health:20},inventory:{'minecraft:cobblestone':32,'minecraft:bow':1,'minecraft:arrow':32},entities:[crystal]};
+  return {c,o};
+}
+
+test('landing commits short spans only toward an observed island with enough blocks',()=>{
+  const {c,o}=setup();
+  const world=p=>p.y>59?air:p.x<=-12?stone:p.x===0?{...stone,name:'obsidian'}:air;
+  c.world.blockAt=world;
+  const step=planEndLanding(c,o);
+  assert.equal(step.action.skill,'navigate');
+  assert.deepEqual([step.action.args.x,step.action.args.bridge,step.action.args.range],[-4,true,0]);
+  c.world.blockAt=p=>p.x===-6?null:world(p);
+  assert.equal(planEndLanding(c,o),null);
+  c.world.blockAt=world;
+  c.inventory.items=()=>[{name:'cobblestone',count:5,slot:36}];
+  assert.equal(planEndLanding(c,o),null);
+  c.inventory.items=()=>[{name:'cobblestone',count:64,slot:36}];
+  c.world.blockAt=q=>q.x===0&&q.y===59?{...stone,name:'bedrock'}:world(q);
+  assert.equal(planEndLanding(c,o),null);
+});
+
+test('island pearls require a wide, confirmed landing area and a reserve',()=>{
+  const {c,o}=setup();
+  c.entities.set(9,crystal);
+  c.world.blockAt=q=>q.y<=59&&Math.abs(q.x)<=1&&Math.abs(q.z)<=1?
+    {...stone,name:'obsidian'}:q.y<=63&&q.x<-20?stone:air;
+  const throwPlan=planIslandPearl(c.state,c.world.blockAt,c.entities.values());
+  assert.ok(throwPlan?.landing.x<-22);
+  o.inventory['minecraft:ender_pearl']=2;
+  assert.equal(planEndLanding(c,o).action.args.island,true);
+  o.inventory['minecraft:ender_pearl']=1;
+  assert.notEqual(planEndLanding(c,o)?.action?.skill,'escapePearl');
+  const world=c.world.blockAt;
+  assert.equal(planIslandPearl(c.state,q=>q.x<-16?null:world(q),[crystal]),null);
+  assert.equal(planIslandPearl({...c.state,health:10},world,[crystal]),null);
+});
+
+test('a compact Nether frame retains six empty cells and requires all ten obsidian edges',()=>{
+  const definition=validateScenario(fullExpeditionScenario({compactPortal:true}));
+  const stage=definition.steps.find(s=>s.id==='portal-materials');
+  assert.equal(stage.targets['minecraft:obsidian'],10);
+  assert.equal(definition.steps.find(s=>s.type==='netherPortal').compact,true);
+  for(const axis of ['x','z']){
+    const blueprint=createNetherPortalBlueprint({origin:{x:1,y:68,z:-2},axis,compact:true});
+    const stock=billOfMaterials(blueprint);
+    assert.equal(stock['minecraft:obsidian'],10);
+    assert.equal(stock['minecraft:cobblestone'],4);
+    const blocks=Object.fromEntries([...blueprint.cells,...blueprint.air].map(p=>[blockKey(p),p.block??'minecraft:air']));
+    const args={blueprint,blocks,inventory:{'minecraft:flint_and_steel':1}};
+    assert.equal(planNetherPortal(args).actions[0].args.compact,true);
+    const check=()=>observedNetherPortalFrame({interior:blueprint.air[1],getBlock:q=>({name:blocks[blockKey(q)]})});
+    assert.equal(check().compact,true);
+    delete blocks[blockKey(blueprint.cells.find(p=>p.block==='minecraft:obsidian'))];
+    assert.equal(planNetherPortal(args).status,'blocked');
+    assert.equal(check(),null);
+  }
+});
+
+test('a canopy descent needs known support and never digs under the miner',()=>{
+  const leaf={...stone,name:'birch_leaves'},ground={...stone,name:'grass_block'};
+  const attempt=(getBlock,canDig=()=>true)=>planCanopyExit({position:{x:0,y:66,z:0},
+    getBlock,occupied:()=>false,blocked:()=>false,canDig});
+  const trunk=q=>q.x===0&&q.z===0&&q.y<=65;
+  const open=q=>trunk(q)?leaf:q.y===62?ground:air;
+  const walk=attempt(open);
+  assert.equal(walk.skill,'navigate');
+  assert.equal(walk.args.y,63);
+  assert.equal(attempt(q=>trunk(q)?leaf:q.y<65?null:air),null);
+  const boxed=q=>trunk(q)||q.z===0&&q.x===1&&[65,64].includes(q.y)?leaf:air;
+  const dig=attempt(boxed);
+  assert.equal(dig.skill,'dig');
+  assert.equal(dig.args.x,1);
+  assert.equal(attempt(boxed,()=>false),null);
+});
+
+test('terrain by a confirmed End causeway remains accessible, changed and foreign anchors remain protected',()=>{
+  const protection=new OMProtection(),position={x:-1,y:60,z:0},support={x:0,y:59,z:0};
+  const bridge={name:'cobblestone',stateId:4};
+  let anchor=bridge;
+  const check=(scope=dimension)=>protection.check({operation:'dig',dimension:scope,position,block:stone,
+    getBlock:q=>q.x===0&&q.y===59&&q.z===0?anchor:air}).allowed;
+  assert.equal(check(),false);
+  protection.remember(dimension,support,bridge);
+  assert.equal(check(),true);
+  assert.equal(check('minecraft:overworld'),false);
+  anchor={...bridge,stateId:5};
+  assert.equal(check(),false);
+});
+
+test('a breath cloud interrupts routine actions and gives a leased route over supported ground',async()=>{
+  const {c,o}=setup();
+  c.world.blockAt=p=>p.x<0?null:p.y===59?stone:air;
+  const cloud={id:'2',name:'area_effect_cloud',position:{x:.4,y:60,z:.5},metadata:{radius:3}};
+  c.entities.set(2,cloud);
+  const reactor=createEndSafetyReactor({client:c});
+  assert.equal(reactor.preempt,true);
+  assert.equal(reactor.react(o).action.skill,'evade');
+  const escape=await cloudEscape(c,new AbortController().signal);
+  assert.equal(escape.bridge,false);
+  const route=consumeNavigationRoute(c,{x:0,y:60,z:0},escape);
+  assert.equal(route.status,'planned');
+  assert.ok(route.steps.every(s=>s.kind==='walk'&&s.position.x>=0));
+  assert.ok(Math.hypot(escape.x,escape.z)>4.7);
+  c.entities.clear();
+  assert.equal(await cloudEscape(c),null);
+});
+
+test('the neutral gaze fallback checks every Enderman on each trial, including an iterator',()=>{
+  const state={position:{x:0,y:64,z:0}},desired={yaw:0,pitch:0};
+  const entities=[0,12,-12].map((pitch,id)=>({name:'enderman',id,position:{x:0,y:64+1.62-2.55-12*Math.tan(pitch*Math.PI/180),z:12}}));
+  const result=safeEndermanAngles(state,desired,entities.values());
+  assert.equal(endermanGazeRisk(state,result,entities),null);
+});
+
+test('a ground position through an open cage is preferred over climbing a second tower',()=>{
+  const {c,o}=setup();
+  c.world.blockAt=p=>{
+    if(p.y<60)return stone;
+    if(Math.abs(p.x+25)<=2&&Math.abs(p.z)<=2){
+      if(p.y<78)return {...stone,name:'obsidian'};
+      if(p.y<=81&&(Math.abs(p.x+25)===2||Math.abs(p.z)===2||p.y===81)&&!(p.x===-23&&p.z===0&&p.y<81))return {...stone,name:'iron_bars'};
+    }
+    return air;
+  };
+  const policy=createDragonPolicy({client:c}),result=policy.react(o);
+  assert.ok(['navigate','shoot'].includes(result.action.skill));
+  assert.equal(policy.snapshot().tower,null);
+});
+
+test('mining spoil decisions preserve reserves, named blocks and expedition targets',()=>{
+  const c=createOMConnect(),world='minecraft:overworld';
+  c.state.onGround=true;
+  const inventory=c.inventory;
+  for(let slot=9;slot<45;slot++){
+    const name=slot<=12?'cobblestone':'diamond';
+    inventory.slots[slot]={name,item:'minecraft:'+name,count:64,slot,raw:{components:[]}};
+  }
+  const o={dimension:world,self:{health:20}};
+  const decide=targets=>createMiningSpoilReactor({client:c,targets}).react(o).action;
+  assert.equal(decide({'minecraft:cobblestone':220}),null);
+  assert.deepEqual(decide().args,{item:'minecraft:cobblestone',count:64,spoilSlot:9,keep:144});
+  inventory.slots[9].count=21;
+  assert.deepEqual(decide().args,{item:'minecraft:cobblestone',count:64,spoilSlot:10,keep:144});
+  inventory.slots[9].count=64;
+  o.self.health=8;
+  assert.equal(decide().skill,'drop');
+  o.entities=[{hostile:true,distance:7}];
+  assert.equal(decide(),null);
+  o.self.position={x:0,y:70,z:0};
+  o.entities=[{hostile:true,position:{x:34,y:70,z:0}}];
+  assert.equal(decide().skill,'drop');
+  o.entities=[];
+  c.state.onGround=false;
+  assert.equal(decide(),null);
+  c.state.onGround=true;
+  inventory.slots[9].raw.components=[{type:'custom_name'}];
+  assert.equal(decide(),null);
+  assert.equal(decide({'minecraft:diamond':1}),null);
+});

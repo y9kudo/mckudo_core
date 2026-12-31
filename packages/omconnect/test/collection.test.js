@@ -30,6 +30,18 @@ test('collection cancels approach immediately when server inventory confirms pic
   assert.equal(interrupted, true); assert.equal(result.gained, 1); assert.equal(result.serverConfirmed, true);
   assert.equal(c.listenerCount('inventory'), 0); assert.equal(c.stopped, true);
 });
+test('the collector stays in pickup range for delayed inventory confirmation',async()=>{
+  const {c,give,args}=fixture();
+  let attempts=0;
+  const result=await executeCollect(c,{...args,timeoutMs:2000},new AbortController().signal,{navigate:async(_c,target)=>{
+    attempts++;
+    c.state.position={x:target.x+.5,y:target.y,z:target.z+.5};
+    if(attempts===1)setTimeout(give,110);
+  }});
+  assert.equal(attempts,1);
+  assert.equal(result.serverConfirmed,true);
+  assert.equal(c.listenerCount('inventory'),0);
+});
 test('entity removal alone is failure; late inventory update can still confirm pickup', async () => {
   const first = fixture(); first.c.entities.clear();
   await assert.rejects(executeCollect(first.c, first.args, new AbortController().signal, { navigate: assert.fail }), /gone/);

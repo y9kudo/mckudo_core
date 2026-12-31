@@ -13,12 +13,13 @@ export async function ignitePortal(c,args,signal,runtime) {
   const frame=[],inside=[];
   for(let y=0;y<5;y++)for(let u=0;u<4;u++){
     const p={x:origin.x+(axis==='x'?u:0),y:origin.y+y,z:origin.z+(axis==='z'?u:0)};
+    if(args.compact===true&&(y===0||y===4)&&(u===0||u===3))continue;
     (y===0||y===4||u===0||u===3?frame:inside).push(p);
   }
   const ready=()=>inside.every(p=>c.world.blockAt(p)?.name==='nether_portal');
   if(ready())return {ok:true,serverConfirmed:true,alreadyActive:true};
   for(const p of inside)assertEdit(c,'place',p);
-  if(!frame.every(p=>c.world.blockAt(p)?.name==='obsidian')||!inside.every(p=>isAir(c.world.blockAt(p)))) throw new Error("No whole osidian frame observed 4×5 With empty middle.");
+  if(!frame.every(p=>c.world.blockAt(p)?.name==='obsidian')||!inside.every(p=>isAir(c.world.blockAt(p)))) throw new Error("A supported 4×5 obsidian frame with a clear interior is required.");
   const bottom={...inside[0],y:origin.y};
   await runtime.approach(c,bottom,signal);await runtime.select(c,'flint_and_steel',signal);
   c.stopMovement();c.lookAt(center(bottom));await c.waitForLook({signal});for(const p of inside)assertEdit(c,'place',p);click(c,bottom);
@@ -63,6 +64,26 @@ export async function throwEye(c,args,signal,runtime) {
   return {ok:true,serverConfirmed:true,observation};
 }
 
+// A portal sample can refer to the top of the opening. Locate its actual
+// sill and approach from a supported side without activating generic pathing
+// through portal blocks.
+function netherApproach(c,cell){
+  const at=p=>c.world.blockAt(p);
+  const entry={x:cell.x,y:cell.y,z:cell.z};
+  for(let i=0;i<21&&at({...entry,y:entry.y-1})?.name==='nether_portal';i++)entry.y--;
+  if(at({...entry,y:entry.y-1})?.name!=='obsidian')throw new Error('Unconfirmed support under the Nether portal.');
+  const choices=[];
+  for(const [dx,dz] of [[0,1],[0,-1],[1,0],[-1,0]])for(const rise of [0,1]){
+    const pos={x:entry.x+dx,y:entry.y-rise,z:entry.z+dz};
+    if(!isFullBlock(at({...pos,y:pos.y-1})))continue;
+    const clear=Array.from({length:rise?4:2},(_,i)=>isAir(at({...pos,y:pos.y+i}))).every(Boolean);
+    if(clear)choices.push({pos,score:distance({...pos,x:pos.x+.5,z:pos.z+.5},c.state.position)+rise*.25});
+  }
+  choices.sort((a,b)=>a.score-b.score);
+  if(!choices.length)throw new Error('No supported approach with sufficient headroom beside this portal.');
+  return {entry,pad:choices[0].pos};
+}
+
 /** Only the short final approach enters portal cells. The regular route planner keeps avoiding them. */
 export async function enterPortal(c,args,signal,runtime) {
   const expected=args.dimension;
@@ -71,15 +92,26 @@ export async function enterPortal(c,args,signal,runtime) {
   const portal=exiting || expected==='minecraft:the_end'?'end_portal':'nether_portal';
   if(c.world.blockAt(args)?.name!==portal)throw new Error("An active portal is not observed.");
   if(portal==='nether_portal'&&!['minecraft:overworld','minecraft:the_nether'].includes(c.state.dimension)||portal==='end_portal'&&!exiting&&c.state.dimension!=='minecraft:overworld')throw new Error("Unsupported pair of measurements.");
-  await runtime.run(c,{skill:'navigate',args:{x:args.x,y:args.y,z:args.z,range:1,bridge:false,sprint:false,sprintJump:false}},signal);
+  const route=portal==='nether_portal'?netherApproach(c,args):null;
+  if(route)args={...args,...route.entry};
+  const pad=route?.pad??args;
+  await runtime.run(c,{skill:'navigate',args:{x:pad.x,y:pad.y,z:pad.z,range:route?0:1,bridge:false,sprint:false,sprintJump:false}},signal);
   const start={...c.state.position},target=center(args),from=c.state.dimension;
-  if(Math.hypot(start.x-target.x,start.z-target.z)>2.5||start.y<args.y-.1||start.y>args.y+1.1)throw new Error("Need a close support next to the portal.");
+  const rise=Boolean(route&&Math.abs(start.y+1-args.y)<.1);
+  if(Math.hypot(start.x-target.x,start.z-target.z)>2.5||(!rise&&start.y<args.y-.1)||start.y>args.y+1.1)throw new Error("Need a close support next to the portal.");
   const clear=()=>{
     if(c.world.blockAt(args)?.name!==portal)return false;
     const d=Math.hypot(target.x-start.x,target.z-start.z),steps=Math.max(1,Math.ceil(d/.15));
     for(let i=0;i<=steps;i++){
       const p={x:Math.floor(start.x+(target.x-start.x)*i/steps),y:Math.floor(start.y+.01),z:Math.floor(start.z+(target.z-start.z)*i/steps)};
-      for(const dy of exiting ? [0,1,2,3] : [0,1]){const b=c.world.blockAt({...p,y:p.y+dy});if(!isAir(b)&&b?.name!==portal)return false;}
+      const sill=rise&&p.x===args.x&&p.z===args.z;
+      if(sill&&c.world.blockAt(p)?.name!=='obsidian')return false;
+      for(const dy of exiting||rise ? [0,1,2,3] : [0,1]){
+        if(sill&&dy===0)continue;
+        const b=c.world.blockAt({...p,y:p.y+dy});
+        if(!isAir(b)&&b?.name!==portal)return false;
+      }
+      if(sill)continue;
       const below=c.world.blockAt({...p,y:p.y-1});
       if(!isFullBlock(below)&&below?.name!==portal&&c.world.blockAt(p)?.name!==portal)return false;
     }
@@ -111,7 +143,7 @@ export async function enterPortal(c,args,signal,runtime) {
         if (jumped && !c.state.onGround && c.state.position.y > start.y + .1) airborne = true;
         if(!clear())throw new Error("Passage or portal changed.");
         const dx=target.x-c.state.position.x,dz=target.z-c.state.position.z,d=Math.hypot(dx,dz);
-        const jump = exiting && !airborne && c.state.onGround;
+        const jump = (exiting||rise) && !airborne && c.state.onGround;
         if (jump) jumped = true;
         c.lookAt({...target,y:start.y+1.62});c.control={x:d>.12?dx/d*.5:0,z:d>.12?dz/d*.5:0,sprint:false,jump};
       }else c.stopMovement();

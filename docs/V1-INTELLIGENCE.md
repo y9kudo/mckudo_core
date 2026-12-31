@@ -74,7 +74,13 @@ Curriculum memory schema 2 hashes task semantics rather than display titles. Ren
 
 `createGoalStack` selects ready goals by priority and dependencies. Recovery requeues work for revalidation. `createRecoveryPolicy` requests a bounded respawn/rebuild sequence after death; the host application must perform the action, reacquire equipment and confirm the new state. It does not invent recovered items.
 
+## Replay and navigation measurements
+
+The navigation, contextual navigation and planning models draw from bounded samples grouped by observed outcome. Failures and damage can still be replayed after long stretches of routine success. Older outcomes lose influence when the same task starts succeeding. Checkpoint restoration preserves duplicate detection. The [benchmark guide](ARTHAS-BETA4.md) describes the fixtures and limits of this evidence.
+
 ## Search and optional LLM planning
+
+For a live agent, use [the advisor and eye camera](AGENT-EYES.md). `createGameAdvisor` accepts a provider, optional image source and explicit call budget. `agent.planGoal()` proposes a locally validated mission. `agent.runGoal()` also starts the proposal. The advisor can reorder resource goals asynchronously while ordinary policy decisions continue.
 
 HTN decomposes named tasks into approved primitive actions and tries alternative methods when prerequisites fail. MCTS explores an application's transition model under node, horizon and time budgets. The caller owns the model; a search over a symbolic transition function is not a learned Minecraft world model.
 

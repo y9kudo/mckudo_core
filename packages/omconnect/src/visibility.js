@@ -1,6 +1,18 @@
 const valid = p => p && ['x','y','z'].every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const axes = ['x','y','z'], epsilon = 1e-8;
 
+/** A placement targets an empty voxel. The center can be hidden by a
+ * neighboring plank even though part of the cell is in plain sight. */
+export function visiblePlacementCell(origin,center,getBlock){
+  const clear=target=>traceVisibility({origin,target,getBlock,maxDistance:4.3});
+  const direct=clear(center);
+  if(direct.visible||direct.reason!=='blocked')return direct.visible;
+  for(const x of [-.35,.35])for(const z of [-.35,.35])for(const y of [.35,-.35]){
+    if(clear({x:center.x+x,y:center.y+y,z:center.z+z}).visible)return true;
+  }
+  return false;
+}
+
 /** Exact segment/voxel-shape occlusion, bounded DDA. Unknown geometry is not visible. */
 export function traceVisibility({ origin, target, getBlock, maxDistance = 32 }) {
   if (!valid(origin) || !valid(target) || typeof getBlock !== 'function' || !Number.isFinite(maxDistance) || maxDistance < 1 || maxDistance > 128) throw new Error("Visibility: origin, target, getBlock and maxDistance 1–128.");

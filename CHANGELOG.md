@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-Arthas-beta4 · Vision, navigation and learning
+
+- Added first-person color, depth, labels and hazard observations in the SDK and dashboard.
+- Added optional single-goal proposals and asynchronous resource ordering through OpenAI, Anthropic or a local compatible provider.
+- Improved A* tie handling, limited-budget excavation and validated lookahead between walking segments.
+- Retained rare failure and damage experiences in bounded replay. Added repeatable navigation and forgetting probes.
+- Tested two local Survival workloads across 42 exact Java releases, with two direct and 40 translated routes.
+- Added opt-in surplus handling, a compact portal frame, canopy recovery and End arrival and combat improvements.
+
+[Release notes](docs/releases/1.0.0-Arthas-beta4.md) · [Compatibility matrix](docs/VERSIONS.md) · [Acceptance criteria](docs/V1-READINESS.md)
+
 ## 1.0.0-Arthas-beta3 · Ground movement and mining recovery
 
 - Prefer wider routes away from exposed edges and nearby hazards. Keep existing learned route costs.

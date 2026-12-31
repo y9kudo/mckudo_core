@@ -1,6 +1,7 @@
 import protocol from 'minecraft-protocol';
 import minecraftData from 'minecraft-data';
-import {versionSupport,NATIVE_VERSIONS} from './versions.js';
+import {versionSupport,NATIVE_VERSIONS,schemaVersion} from './versions.js';
+import {JAVA_RELEASES,JAVA_RELEASE_PROTOCOLS} from './java-route.js';
 import {authenticationOptions} from './auth.js';
 
 const profiles=new Map();
@@ -8,7 +9,7 @@ const dimensionNames={0:'minecraft:overworld','-1':'minecraft:the_nether',1:'min
 /** Protocol capabilities come from installed schemas, not an optimistic version range. */
 export function createVersionAPI(version){
   const profile=profiles.get(version),base=versionSupport(version),support=profile?{...base,transport:true}:base;if(!support.transport)throw new Error(`No installed Java transport for ${version}`);
-  let registry;const data=()=>{registry??=profile?profile.loadRegistry(version):minecraftData(version);if(!registry?.protocol?.play)throw new Error(`Missing Java wire schema for ${version}`);return registry;};
+  let registry;const data=()=>{registry??=profile?profile.loadRegistry(version):minecraftData(schemaVersion(version));if(!registry?.protocol?.play)throw new Error(`Missing Java wire schema for ${version}`);return registry;};
   const hasPacket=(name,direction='toServer')=>Boolean(data().protocol.play?.[direction]?.types?.['packet_'+name]);
   return {version,support,loadRegistry:data,hasPacket,
     capabilities(){return {transport:true,worldCatalog:Boolean(data().itemsArray&&data().blocksArray&&data().recipes),nativeActions:support.native,profile:Boolean(profile),teleportConfirmation:hasPacket('teleport_confirm'),modernInventory:hasPacket('window_click')&&data().version.version>=755,configuration:!!data().protocol.configuration,signedChat:hasPacket('chat_message'),movement:hasPacket('position_look'),blockDigging:hasPacket('block_dig')};},
@@ -40,7 +41,7 @@ export function createVersionAPI(version){
       if(fields.some(field=>field.name==='sequence'))params.sequence=sequence;
       return {name:'block_dig',params};
     },
-    createTransport(options={}){const factory=profile?.createProtocolClient||protocol.createClient;return factory({...options,...authenticationOptions({auth:'offline',...options}),version});}
+    createTransport(options={}){const factory=profile?.createProtocolClient||protocol.createClient;return factory({...options,...authenticationOptions({auth:'offline',...options}),version:profile?version:schemaVersion(version)});}
   };
 }
 export function normalizeSlot(raw){
@@ -59,7 +60,8 @@ export async function detectServerVersion({host='127.0.0.1',port=25565,timeoutMs
   if(typeof host!=='string'||!host||!Number.isInteger(port)||port<1||port>65535||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>60000)throw new Error('Invalid server probe options');
   const result=await protocol.ping({host,port,closeTimeout:timeoutMs});
   const candidates=minecraftData.versions.pc.filter(v=>v.version===result.version.protocol),name=String(result.version.name||''),exact=candidates.find(v=>v.minecraftVersion===name);
-  const version=exact?.minecraftVersion||candidates.find(v=>protocol.supportedVersions.includes(v.minecraftVersion))?.minecraftVersion;
-  if(!version||!versionSupport(version).transport)throw new Error(`No installed transport for server protocol ${result.version.protocol}`);
+  const releases=JAVA_RELEASES.filter(v=>JAVA_RELEASE_PROTOCOLS[v]===result.version.protocol);
+  const version=releases.find(v=>v===name)||exact?.minecraftVersion||candidates.find(v=>protocol.supportedVersions.includes(v.minecraftVersion))?.minecraftVersion||releases.at(-1);
+  if(!version||!(versionSupport(version).transport||releases.includes(version)))throw new Error(`No installed transport for server protocol ${result.version.protocol}`);
   return {version,protocol:result.version.protocol,serverName:name,support:versionSupport(version)};
 }

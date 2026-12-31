@@ -13,11 +13,11 @@ test('native policy shoots an unobstructed high crystal and retreats from nearby
 });
 test('dragon absence, landing and death are distinct observations',()=>{
   const {policy,o}=setup();assert.equal(policy.react(o).action,null);
-  o.entities=[{id:'4',name:'ender_dragon',position:{x:20,y:65,z:0},velocity:{x:0,y:0,z:0},yaw:90,pitch:0,phase:5}];assert.equal(policy.react(o).action.skill,'navigate');
+  o.entities=[{id:'4',name:'ender_dragon',position:{x:20,y:65,z:0},velocity:{x:0,y:0,z:0},yaw:90,pitch:0,phase:5}];assert.equal(policy.react(o).action.skill,'wait');
   o.endgame={dragonDeath:{confirmed:true}};assert.equal(policy.react(o),null);
 });
 test('perched dragon head gets a ground approach and a dedicated melee action',()=>{
-  const {c,policy,o}=setup(),dragon={id:'4',name:'ender_dragon',position:{x:20,y:65,z:0},velocity:{x:0,y:0,z:0},yaw:90,pitch:0,phase:5};
+  const {c,policy,o}=setup(),dragon={id:'4',name:'ender_dragon',position:{x:20,y:65,z:0},velocity:{x:0,y:0,z:0},yaw:90,pitch:0,phase:6};
   o.entities=[dragon];
   const head=perchedDragonHead(dragon);assert.equal(head.x,26.5);assert.equal(head.y,64);assert.ok(Math.abs(head.z)<1e-12);
   const first=policy.react(o);
@@ -25,6 +25,13 @@ test('perched dragon head gets a ground approach and a dedicated melee action',(
   c.state.position={x:first.action.args.x+.5,y:first.action.args.y,z:first.action.args.z+.5};o.self.position=c.state.position;
   const second=policy.react(o);
   assert.equal(second.action.skill,'attackDragon');assert.equal(second.action.args.critical,true);
+  dragon.phase=5;
+  assert.equal(policy.react(o).action.skill,'evade');
+  c.state.position=o.self.position={x:.5,y:64,z:.5};
+  assert.equal(policy.react(o).action.skill,'wait');
+  dragon.phase=6;
+  o.entities.push({name:'area_effect_cloud',radius:4,position:head});
+  assert.equal(policy.react(o).action.skill,'wait');
 });
 test('closed cage plans a reversible tower only with material, headroom and reachable support',()=>{
   const {c,policy,o}=setup();const crystal={id:'7',name:'end_crystal',position:{x:20.5,y:80,z:.5},velocity:{x:0,y:0,z:0}};o.entities=[crystal];

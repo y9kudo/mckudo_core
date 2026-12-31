@@ -36,8 +36,9 @@ export function createStorageReactor({ radius = 16, recheckMs = 60000, maxStacks
 }
 
 /** Ready-to-use policy profile, still an ordinary extensible OvermindCore instance. */
-export function createMinecraftBrain({ client, worldId, actionEvidence = createActionEvidenceMemory({worldId}), config = {}, defense = {}, storage = {}, survival = {}, loot = {}, needs = {}, night = {}, hunting = {}, recovery = {}, equipment = true, neural = {}, cognition = {}, spatial = {}, worldIntelligence = {}, computation = {}, reactors = [], adapterOptions = {}, ...options } = {}) {
+export function createMinecraftBrain({ client, worldId, advisor, actionEvidence = createActionEvidenceMemory({worldId}), config = {}, defense = {}, storage = {}, survival = {}, loot = {}, needs = {}, night = {}, hunting = {}, recovery = {}, equipment = true, neural = {}, cognition = {}, spatial = {}, worldIntelligence = {}, computation = {}, reactors = [], adapterOptions = {}, ...options } = {}) {
   if (!client || typeof worldId !== 'string' || !worldId.trim()) throw new Error("Need a client OMConnect and permanent worldId.");
+  if(advisor && ['prioritize','cancel','plan','snapshot'].some(k=>typeof advisor[k]!=='function'))throw new TypeError('Configure the advisor with createGameAdvisor().');
   if(actionEvidence.worldId!==worldId)throw new Error("Failure memory belongs to another world.");
   if (storage !== false && (!storage || typeof storage !== 'object' || Array.isArray(storage))) throw new Error("storage: parameters or false.");
   const thinking = cognition === false ? null : cognition.model || createNeuralPlanner({worldId,memory:cognition.memory});
@@ -74,6 +75,7 @@ export function createMinecraftBrain({ client, worldId, actionEvidence = createA
     adapter,
     reactors: [combatReactor, ...(equipment?[createEquipmentReactor()]:[]), ...(nightReactor?[nightReactor]:[]),...(huntingReactor?[huntingReactor]:[]),...(recoveryReactor?[recoveryReactor]:[]), ...(storage === false ? [] : [createStorageReactor(storage)]), ...(lootReactor?[lootReactor]:[]),...(needsReactor?[needsReactor]:[]),...(survivalReactor?[survivalReactor]:[]), ...reactors]
   });
+  brain.eyes=adapter.eyes;
   combatReactor.attach(brain);
   survivalReactor?.attach(brain);lootReactor?.attach(brain);
   nightReactor?.attach(brain);
@@ -89,12 +91,16 @@ export function createMinecraftBrain({ client, worldId, actionEvidence = createA
   }
   let detachNeural,detachAtlas;
   const attach=()=>{
+    if(advisor)client.gameAdvisor=advisor;
     if(model&&!detachNeural){client.detachNeuralNavigation?.();detachNeural=attachNeuralNavigation(client,model,{contextReader});client.detachNeuralNavigation=detachNeural;}
     if(worldAtlas&&!detachAtlas)detachAtlas=attachWorldAtlas(client,worldAtlas);
     client.off('end',onEnd);client.once('end',onEnd);
   };
-  const detach=()=>{adapter.dispose();detachNeural?.();detachAtlas?.();detachNeural=detachAtlas=null;contextReader?.clear();client.off('end',onEnd);explorer?.invalidate();};
+  const detach=()=>{
+    if(advisor && client.gameAdvisor===advisor){advisor.cancel(client);delete client.gameAdvisor;}
+    adapter.dispose();detachNeural?.();detachAtlas?.();detachNeural=detachAtlas=null;contextReader?.clear();client.off('end',onEnd);explorer?.invalidate();};
   const onEnd=()=>{detach();explorer?.close();};
+  brain.advisor=advisor??null;
   attach();
   const start=brain.start.bind(brain),stop=brain.stop.bind(brain);
   brain.start=(...args)=>{attach();return start(...args);};

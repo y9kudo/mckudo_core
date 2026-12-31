@@ -2,6 +2,8 @@ import { isAir, isFullBlock } from './navigation.js';
 import {routeCanDig} from './movement.js';
 import {workstationAlcoves} from './station-site.js';
 import {OMActionError} from './failures.js';
+import {JAVA_RELEASE_PROTOCOLS} from './java-route.js';
+import {setTimeout as delay} from 'node:timers/promises';
 
 const EMPTY = { itemCount: 0 };
 const id = value => {
@@ -80,7 +82,8 @@ async function click(c, m, slot, button, mode, signal, confirmed) {
   live(c, signal); m.assert(); const revision = m.revision();
   // Vanilla assumes client prediction for normal clicks. Deliberately mismatched
   // state requests a complete authoritative response, including the cursor.
-  c.write('window_click', { windowId: m.id, stateId: -1, slot, mouseButton: button, mode, changedSlots: [], cursorItem: EMPTY });
+  const oldClicks=c.route?.mode==='viaproxy' && JAVA_RELEASE_PROTOCOLS[c.route.version]<755;
+  c.write('window_click', { windowId: m.id, stateId: -1, slot, mouseButton: button, mode, changedSlots: [], cursorItem: oldClicks?c.inventory.cursor?.raw??EMPTY:EMPTY });
   await c.waitFor(() => { m.assert(); return m.revision() > revision && confirmed(); }, { signal, event: m.event, timeoutMs: 4000 });
 }
 
@@ -150,14 +153,43 @@ export async function craft(c, args, signal, runtime) {
       if (m.slots().slice(0, gridSize + 1).some(Boolean)) throw new Error("Craft grid's busy; No other items are spent.");
       const expected = { name: item, count: recipe.count, raw: { components: [], removeComponents: [] } };
       if (c.containers.capacity(expected) < recipe.count) throw new Error("Not enough space for craft result.");
-      for (const cell of recipe.cells) {
+      // Pre-state-ID servers do not acknowledge the predicted cursor for each
+      // modern click. Let the server fill one recipe, then verify every result.
+      const legacyBook=c.route?.mode==='viaproxy' && JAVA_RELEASE_PROTOCOLS[c.route.version]<756;
+      const bookRecipe=legacyBook&&!args.ingredients&&c.recipeBook.recipesFor(item).find(r=>
+        r.executable && r.output.count===recipe.count && r.cells.length===recipe.cells.length &&
+        r.cells.every(cell=>recipe.cells.some(chosen=>cell.x===chosen.x&&cell.y===chosen.y&&cell.choices.includes('minecraft:'+chosen.item))));
+      if(bookRecipe?.id && !c.recipeBook.versionCatalog){
+        // Recipe unlocks can arrive after the slot update which established
+        // the ingredient count. Give the legacy recipe book its next tick.
+        if(JAVA_RELEASE_PROTOCOLS[c.route.version]<755)await delay(200,undefined,{signal});
+        live(c,signal);m.assert();
+        c.write('craft_recipe_request',{windowId:m.id,recipe:bookRecipe.id,makeAll:false});
+        // Old servers can announce slot 0 before the ingredient transfer.
+        // Wait until the grid itself is populated before taking the result.
+        await c.waitFor(()=>m.slots().slice(1,gridSize+1).filter(Boolean).length===recipe.cells.length,
+          {signal,event:m.event,timeoutMs:4000});
+      }else for (const cell of recipe.cells) {
         const source = m.slots().findIndex((s, n) => n >= m.playerStart && n < m.playerStart + 36 && s?.name === cell.item);
         if (source < 0) throw new Error(`The ingredient is gone ${cell.item}.`);
         await moveOne(c, m, source, 1 + cell.y * width + cell.x, signal);
       }
       await c.waitFor(() => m.slots()[0]?.name === item && m.slots()[0]?.count === recipe.count, { signal, event: m.event, timeoutMs: 4000 });
       const before = c.inventory.count(item);
-      await click(c, m, 0, 0, 1, signal, () => c.inventory.count(item) >= before + recipe.count && m.slots().slice(0, gridSize + 1).every(s => !s) && !c.inventory.cursor);
+      const complete=()=>c.inventory.count(item)>=before+recipe.count&&m.slots().slice(0,gridSize+1).every(s=>!s)&&!c.inventory.cursor;
+      if(legacyBook&&JAVA_RELEASE_PROTOCOLS[c.route.version]<755){
+        const cap=c.registry.itemsByName[item].stackSize;
+        const dest=m.slots().findIndex((s,i)=>i>=m.playerStart&&i<m.playerStart+36&&s?.name===item&&s.count+recipe.count<=cap);
+        const hotbar=m.slots().findIndex((s,i)=>i>=m.playerStart+27&&i<m.playerStart+36&&!s);
+        const to=dest>=0?dest:hotbar>=0?hotbar:m.slots().findIndex((s,i)=>i>=m.playerStart&&i<m.playerStart+36&&!s);
+        if(to<0)throw new Error('No single destination for the legacy recipe result.');
+        const result=m.slots()[0];
+        await click(c,m,0,0,0,signal,()=>m.slots().slice(0,gridSize+1).every(s=>!s));
+        if(c.inventory.cursor&&!same(c.inventory.cursor,result))throw new Error('Legacy recipe output changed.');
+        m.assert();live(c,signal);
+        c.write('window_click',{windowId:m.id,stateId:-1,slot:to,mouseButton:0,mode:0,changedSlots:[],cursorItem:result.raw});
+        await c.waitFor(complete,{signal,event:m.event,timeoutMs:4000});
+      }else await click(c,m,0,0,1,signal,complete);
       produced += c.inventory.count(item) - before; completed++;
       c.legacyCraftExpectation=null;
     }
@@ -194,6 +226,7 @@ export async function ensureStation(c, args, signal, runtime) {
   const found = await c.world.findBlocks({ names: [station], position: c.state.position, radius: 64, count: 12, signal });
   for (const candidate of found.blocks) {
     if(Math.abs(candidate.position.y-c.state.position.y)>4)continue;
+    if(station==='furnace'&&busyFurnaces.get(c)?.get(furnaceLocation(c,candidate.position))>Date.now())continue;
     try { await runtime.approach(c, candidate.position, signal); return { ok: true, station: 'minecraft:' + station, position: candidate.position, created: false }; }
     catch { signal?.throwIfAborted(); }
   }
@@ -256,6 +289,16 @@ export function smeltingRecipe(registry, item) {
 }
 export function fuelItems(item) { return /crimson|warped/.test(item) ? 0 : ['coal', 'charcoal'].includes(item) ? 8 : item === 'coal_block' ? 80 : /_(planks|log|wood)$/.test(item) ? 1.5 : item === 'stick' ? .5 : 0; }
 const furnaceReservations = new Set();
+// An interrupted batch can leave output behind. Do not assume it is ours,
+// and do not let one occupied furnace monopolize every future station search.
+const busyFurnaces = new WeakMap();
+const furnaceLocation=(client,p)=>client.state.dimension+'/'+p.x+','+p.y+','+p.z;
+function markBusy(client,position){
+  const map=busyFurnaces.get(client)??new Map();
+  map.set(furnaceLocation(client,position),Date.now()+180000);
+  if(map.size>64)map.delete(map.keys().next().value);
+  busyFurnaces.set(client,map);
+}
 
 /** Vanilla 1.21 smithing: keep server-produced components and confirm input consumption. */
 export async function smith(c,args,signal,runtime){
@@ -304,7 +347,10 @@ export async function smelt(c, args, signal, runtime) {
   furnaceReservations.add(key); let window;
   try {
     window = await openStation(c, 'furnace', station.position, signal, runtime); const m = menu(c, window);
-    if (m.slots().slice(0, 3).some(Boolean)) throw new Error("Furnace is busy: existing items are not used.");
+    if (m.slots().slice(0, 3).some(Boolean)) {
+      markBusy(c,station.position);
+      throw new Error("Furnace is busy: existing items are not used.");
+    }
     for (const [name, amount, slot] of [[input, count, 0], [fuel, fuelCount, 1]]) for (let n = 0; n < amount; n++) {
       const source = m.slots().findIndex((s, index) => index >= m.playerStart && index < m.playerStart + 36 && s?.name === name);
       if (source < 0) throw new Error(`The subject is gone ${name}.`);

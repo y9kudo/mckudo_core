@@ -1,0 +1,1297 @@
+{
+  "observedAt": "2026-12-31",
+  "source": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+  "setup": "Vanilla Java, loopback, offline Survival, disposable worlds. ViaProxy 3.5.1 for translated routes.",
+  "entry": "examples/java-release-smoke.js",
+  "basic": [
+    "protocol",
+    "survival",
+    "chunks",
+    "walk",
+    "camera",
+    "ground",
+    "dig",
+    "pickup",
+    "place",
+    "connected"
+  ],
+  "craft": [
+    "protocol",
+    "survival",
+    "chunks",
+    "walk",
+    "camera",
+    "ground",
+    "dig",
+    "pickup",
+    "craft_planks",
+    "craft_table",
+    "place",
+    "connected"
+  ],
+  "exceptions": {
+    "26.4.1": "Set network-compression-threshold=-1 on the local backend."
+  },
+  "trials": [
+    {
+      "version": "1.16",
+      "protocol": 735,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "a0d03225615ba897619220e256a266cb33a44b6b",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.16.1",
+      "protocol": 736,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "a412fd69db1f81db3f511c1463fd304675244077",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.16.2",
+      "protocol": 751,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "c5f6fb23c3876461d46ec380421e42b289789530",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.16.3",
+      "protocol": 753,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "f02f4473dbf152c23d7d484952121db0b36698cb",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.16.4",
+      "protocol": 754,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "35139deedbd5182953cf1caa23835da59ca3d7cd",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.16.5",
+      "protocol": 754,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "1b557e7b033b583cd9f66746b7a9ab1ec1673ced",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.17",
+      "protocol": 755,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "0a269b5f2c5b93b1712d0f5dc43b6182b9ab254e",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.17.1",
+      "protocol": 756,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "a16d67e5807f57fc4e550299cf20226194497dc2",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "sand",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.18",
+      "protocol": 757,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "3cf24a8694aca6267883b17d934efacc5e44440d",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "sand",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.18.1",
+      "protocol": 757,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "125e5adf40c659fd3bce3e66e67a16bb49ecc1b9",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "sand",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.18.2",
+      "protocol": 758,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "c8f83c5655308435b3dcf03c06d9fe8740a77469",
+      "recipes": "server",
+      "terrain": "forest",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "sand",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.19",
+      "protocol": 759,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "e00c4052dac1d59a1188b2aa9d5a87113aaf1122",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.19.1",
+      "protocol": 760,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "8399e1211e95faa421c1507b322dbeae86d604df",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.19.2",
+      "protocol": 760,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "f69c284232d7c7580bd89a5a4931c3581eae1378",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.19.3",
+      "protocol": 761,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "c9df48efed58511cdd0213c56b9013a7b5c9ac1f",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.19.4",
+      "protocol": 762,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "8f3112a1049751cc472ec13e397eade5336ca7ae",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.20",
+      "protocol": 763,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "15c777e2cfe0556eef19aab534b186c0c6f277e1",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.20.1",
+      "protocol": 763,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "84194a2f286ef7c14ed7ce0090dba59902951553",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.20.2",
+      "protocol": 764,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "5b868151bd02b41319f54c8d4061b8cae84e665c",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.20.3",
+      "protocol": 765,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "4fb536bfd4a83d61cdbaf684b8d311e66e7d4c49",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.20.4",
+      "protocol": 765,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "8dd1a28015f51b1803213892b50b7b4fc76e594d",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.20.5",
+      "protocol": 766,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "79493072f65e17243fd36a699c9a96b4381feb91",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.20.6",
+      "protocol": 766,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "145ff0858209bcfc164859ba735d4199aafa1eea",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21",
+      "protocol": 767,
+      "wire": "1.21",
+      "route": "direct",
+      "serverSha1": "450698d1863ab5180c25d7c804ef0fe6369dd1ba",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.1",
+      "protocol": 767,
+      "wire": "1.21.1",
+      "route": "direct",
+      "serverSha1": "59353fb40c36d304f2035d51e7d6e6baa98dc05c",
+      "recipes": "server",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.2",
+      "protocol": 768,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "7bf95409b0d9b5388bfea3704ec92012d273c14c",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.3",
+      "protocol": 768,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "45810d238246d90e811d896f87b14695b7fb6839",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.4",
+      "protocol": 769,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "4707d00eb834b446575d89a61a11b5d548d8c001",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.5",
+      "protocol": 770,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "e6ec2f64e6080b9b5d9b471b291c33cc7f509733",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.6",
+      "protocol": 771,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "6e64dcabba3c01a7271b4fa6bd898483b794c59b",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.7",
+      "protocol": 772,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "05e4b48fbc01f0385adb74bcff9751d34552486c",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.8",
+      "protocol": 772,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "6bce4ef400e4efaa63a13d5e6f6b500be969ef81",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.9",
+      "protocol": 773,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "11e54c2081420a4d49db3007e66c80a22579ff2a",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.10",
+      "protocol": 773,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "95495a7f485eedd84ce928cef5e223b757d2f764",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "1.21.11",
+      "protocol": 774,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "64bb6d763bed0a9f1d632ec347938594144943ed",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "26.1",
+      "protocol": 775,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "3872a7f07a1a595e651aef8b058dfc2bb3772f46",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "26.1.1",
+      "protocol": 775,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "49c8195703ad0ba4f0a4efbccfd85a4a8ca57431",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "26.1.2",
+      "protocol": 775,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "97ccd4c0ed3f81bbb7bfacddd1090b0c56f9bc51",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "26.2",
+      "protocol": 776,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "823e2250d24b3ddac457a60c92a6a941943fcd6a",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "26.3",
+      "protocol": 777,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "26.4",
+      "protocol": 778,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    },
+    {
+      "version": "26.4.1",
+      "protocol": 779,
+      "wire": "1.21.1",
+      "route": "viaproxy",
+      "serverSha1": "20079a472e74225dc17f924ae69eb7710b372f58",
+      "recipes": "version-catalog",
+      "terrain": "log-top flat",
+      "basic": true,
+      "craft": true,
+      "camera": [
+        {
+          "surface": "grass_block",
+          "depth": 1.62
+        },
+        {
+          "surface": "oak_log",
+          "depth": 1.62
+        }
+      ],
+      "corrections": [
+        0,
+        0
+      ],
+      "warnings": [
+        0,
+        0
+      ]
+    }
+  ],
+  "retest": "One inventory confirmation timeout on 1.16.2 during repeated crafting. The forest fixture now plans a reachable position next to the trunk before digging. Eleven releases with natural terrain were retested and 1.16.2 was exercised twice after this change. Entries below retain earlier failures.",
+  "history": {
+    "rc-result": {
+      "tests": 42,
+      "passed": 42,
+      "failures": []
+    },
+    "rc-craft-result": {
+      "tests": 42,
+      "passed": 42,
+      "failures": []
+    },
+    "final-result": {
+      "tests": 42,
+      "passed": 42,
+      "failures": []
+    },
+    "final-craft-result": {
+      "tests": 42,
+      "passed": 41,
+      "failures": [
+        {
+          "version": "1.16.2",
+          "passed": false,
+          "checks": 7,
+          "corrections": 0,
+          "warnings": 0,
+          "error": "Pickup was not confirmed by an inventory update."
+        }
+      ]
+    },
+    "third-craft-result": {
+      "tests": 11,
+      "passed": 11,
+      "failures": []
+    },
+    "fourth-craft-result": {
+      "tests": 1,
+      "passed": 1,
+      "failures": []
+    }
+  }
+}

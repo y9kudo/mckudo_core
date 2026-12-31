@@ -16,7 +16,7 @@ const sameScope = (a, b) => ['serverId', 'worldId', 'minecraftVersion'].every(k 
 
 export function worldAtlasScope(client, worldId) {
   const options = client.options || {};
-  const version=client.dataLoaded===false?options.version:client.registry?.version?.minecraftVersion||options.version;
+  const version=client.route?.version || (client.dataLoaded===false?options.version:client.registry?.version?.minecraftVersion||options.version);
   return { serverId: `${options.host || '127.0.0.1'}:${options.port || 25565}`, worldId,
     minecraftVersion: String(version || 'unknown') };
 }

@@ -2,13 +2,15 @@
 
 ### Build Minecraft agents with visual programs or JavaScript.
 
-**Version Arthas · `1.0.0-Arthas-beta3` · Minecraft Java agent platform · Created by y9kudo · MIT**
+**Version Arthas · `1.0.0-Arthas-beta4` · Minecraft Java agent platform · Created by y9kudo · MIT**
 
 [Quick start](#start-with-the-web-dashboard) · [Program builder](docs/PROGRAMS.md) · [API](docs/API.md) · [Planning](docs/PLANNING.md) · [Quality](docs/QUALITY.md) · [Contribute](CONTRIBUTING.md)
 
 OvermindMC is an **Open Source SDK** for building Minecraft Java Edition agents with JavaScript or TypeScript. Give an agent a resource goal, a sequence of tasks or a conditional program. The kernel plans prerequisites, reads the connected world and asks its client to execute actions. You can build programs in the local web dashboard or write JavaScript using the same public API.
 
-Arthas beta3 makes ground travel more responsive to the terrain. Agents look into turns, slow down on exposed paths, yield to passing players and prepare spare tools for deep mining. [Navigation guide](docs/NAVIGATION-BETA3.md) · [Release notes](docs/releases/1.0.0-Arthas-beta3.md) · [Changelog](CHANGELOG.md).
+**Arthas beta4** adds a first-person color and depth view, optional OpenAI and Claude planning, route lookahead, and replay that retains rare mistakes. The core can run locally without a model or an API key. [Eyes and planning](docs/AGENT-EYES.md) · [Release notes](docs/releases/1.0.0-Arthas-beta4.md) · [Changelog](CHANGELOG.md).
+
+This is a version 1 prerelease. The Stable Arthas milestone requires a complete, documented Survival run from an empty inventory to a confirmed dragon victory. [Readiness criteria](docs/V1-READINESS.md).
 
 **Start small:** ask for `#logs`, then a stone pickaxe and a furnace. Inspect what the agent observes, how it chooses actions and which outcomes the server confirms. Build a larger program from those same blocks.
 
@@ -90,7 +92,7 @@ Switch to **JSON** to edit the same program directly. **JavaScript** shows an ap
 
 ## Use the library in JavaScript
 
-Build an installation archive from this checkout with `npm.cmd pack --ignore-scripts`. Install the resulting `overmindmc-1.0.0-Arthas-beta3.tgz` into your application with `npm.cmd install <path-to-archive>`. Add `"type": "module"` to that application's `package.json`.
+Build an installation archive from this checkout with `npm.cmd pack --ignore-scripts`. Install the resulting `overmindmc-1.0.0-Arthas-beta4.tgz` into your application with `npm.cmd install <path-to-archive>`. Add `"type": "module"` to that application's `package.json`.
 
 ```js
 import { createMinecraftAgent } from 'overmindmc';
@@ -123,7 +125,7 @@ For short scripts, use `agent.get('#logs', 4)`, `agent.craft('crafting_table', 1
 
 ## Minecraft versions
 
-Native gameplay profiles cover **Java 1.21 and 1.21.1**. Other versions depend on the installed transport and the actions available in the selected profile. [Version API](docs/VERSION-API.md).
+The [local compatibility lab](docs/VERSIONS.md) passed basic movement, mining, inventory, crafting and placement checks on **42 Java releases from 1.16 through 26.4.1**. Java 1.21 and 1.21.1 connect directly. The other 40 use an explicit local ViaProxy listener for offline test worlds. See the [results for each version](docs/java-compatibility.json) and [version API](docs/VERSION-API.md) before choosing a route.
 
 Forge, Fabric and NeoForge integrations use an explicit bridge contract and machine catalogs. Applications register executors for custom mechanisms. [Mod integration](docs/MODS.md) · [Machine recipes](docs/MACHINE-RECIPES.md).
 

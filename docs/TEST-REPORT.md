@@ -1,5 +1,9 @@
 # OvermindMC test report
 
+## Arthas beta4
+
+The [beta4 measurements](ARTHAS-BETA4.md) cover navigation, experience replay, two isolated End victories and the remaining campaign requirement. [Java compatibility](VERSIONS.md) documents the two local Survival checks per release and their limits. The advisor tests use controlled responses for OpenAI, Anthropic and local service formats. Cloud-based reasoning quality and latency were not measured.
+
 ## Arthas beta3
 
 The local Windows run used Node.js 24.19.0. All **858 tests passed**, with zero failures, cancellations or skips. The TypeScript consumer checks, example configuration validation and offline navigation benchmark also passed.

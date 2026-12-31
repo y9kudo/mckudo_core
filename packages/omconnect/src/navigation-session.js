@@ -70,7 +70,7 @@ export function createNavigationSession({getBlock,getRevision,scope,maxRoutes=8,
         // A low-budget partial path must not shadow a later, more thorough search.
         const read=options.getBlock||getBlock;
         const cacheable=read===getBlock&&!options.goals&&!options.occupied&&!options.edgeCost&&!options.canDig&&!options.canPlace&&!(options.bridgeBudget>0)&&options.staticGeometry!==false;
-        const token=cacheable?JSON.stringify([options.start,goal,finalGoal,range,options.maxDrop??3,options.fallPolicy??{},far,limit,options.allowPartial===true,options.maxNodes??12000]):null;
+        const token=cacheable?JSON.stringify([options.start,goal,finalGoal,range,options.maxDrop??3,options.fallPolicy??{},far,limit,options.allowPartial===true,options.maxNodes??12000,options.adaptive===true]):null;
         const revision=scheduling.getRevision??getRevision,stamp=revision?.();
         const validateView=()=>{
           signal.throwIfAborted();

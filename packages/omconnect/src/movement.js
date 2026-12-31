@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { planRouteAsync, readRouteWorld, isAir, isFullBlock, isHazard } from './navigation.js';
+import {walkingCell,soulSandOffset} from './ground-height.js';
 import { gazeAngles } from './players.js';
 import {assessFall} from './fall.js';
 import {chooseMiningTool} from './equipment.js';
@@ -12,10 +13,11 @@ import {groundIntent,applyGroundIntent,forwardIndex} from './ground-steering.js'
 import {walkTarget,continuesWalk} from './route-cursor.js';
 import {createNavigationCoordination} from './navigation-coordination.js';
 import {consumeNavigationRoute} from './route-lease.js';
+import {previewGroundSegment} from './route-preview.js';
 import {volumeClearance} from './traversal.js';
 import {predictMotion,createMotionProgress} from './motion-v2.js';
 
-export const isRouteTerrain = block => /^(?:minecraft:)?(?:stone|deepslate|cobblestone|cobbled_deepslate|dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|netherrack|tuff|granite|diorite|andesite)$/.test(block?.name||block?.id);
+export const isRouteTerrain = block => /^(?:minecraft:)?(?:stone|deepslate|cobblestone|cobbled_deepslate|dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|netherrack|end_stone|tuff|granite|diorite|andesite)$/.test(block?.name||block?.id);
 
 /** Deliberate route excavation only consumes common terrain with an appropriate tool. */
 export const routeCanDig = (c,{requireHarvest=true}={}) => {
@@ -50,8 +52,9 @@ export async function settleGround(c,signal){
   const alive=()=>{signal.throwIfAborted();if(c.state.health<=0||c.state.status!=='ready')throw new Error('Agent is unavailable.');};
   alive();c.stopMovement();
   if(!c.state.onGround||Math.hypot(c.state.velocity.x,c.state.velocity.z)>.04)await c.waitFor(()=>{alive();return c.state.onGround&&Math.hypot(c.state.velocity.x,c.state.velocity.z)<.04;},{signal,event:'physics',timeoutMs:2000});
-  const feet=floor(c.state.position);
-  if(isFullBlock(c.world.blockAt({...feet,y:feet.y-1})))return;
+  const feet=walkingCell(c.state.position,p=>c.world.blockAt(p));
+  const support=c.world.blockAt({...feet,y:feet.y-1});
+  if(isFullBlock(support)||soulSandOffset(support))return;
   const anchor=groundAnchor(c.state.position,p=>c.world.blockAt(p));if(!anchor)return;
   try{
     await c.waitFor(()=>{
@@ -209,7 +212,8 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
   alive();
   c.stopMovement();
   await settleGround(c,signal);
-  const start = floor(c.state.position), plannedCorrections = c.metrics.corrections;
+  const currentFeet=()=>walkingCell(c.state.position,p=>c.world.blockAt(p));
+  const start = currentFeet(), plannedCorrections = c.metrics.corrections;
   const materials = () => bridgeMaterials(c.registry, c.inventory.items(), { blockAtState: id => c.world.Block?.fromStateId(id, 0), itemValue: c.options?.bridgeItemValue || baseBridgeValue, reserve: c.options?.bridgeReserve ?? 0,dimension:c.state.dimension });
   const blocks = args.bridge === false ? [] : materials(), budget = Math.min(256, blocks.reduce((sum, b) => sum + b.count, 0));
   const occupied=p=>[...c.entities.values()].some(e=>e.kind==='player'&&e.gameMode!==3&&String(e.id)!==String(c.state.entityId)&&Math.abs(e.position.y-p.y)<1.8&&Math.hypot(e.position.x-(p.x+.5),e.position.z-(p.z+.5))<.8);
@@ -221,14 +225,15 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
   const search=(options,scheduling)=>c.vectorize?.planGroundSegmentAsync&&args.navigationV2!==false?c.vectorize.planGroundSegmentAsync(options,scheduling):c.vectorize?.planGroundAsync?c.vectorize.planGroundAsync(options,scheduling):planRouteAsync(options,scheduling);
   const prepared=consumeNavigationRoute(c,start,args);
   if(prepared)c.metrics.routePlansReused=(c.metrics.routePlansReused||0)+1;
-  const route = prepared ?? await search({ start, goal: floor(args), range, occupied, staticGeometry:args.excavate!==true&&budget===0,canDig:args.excavate===true?routeCanDig(c):()=>false, edgeCost:groundCost(c,view.getBlock,avoid), getBlock: view.getBlock, maxDistance: 128, maxNodes: 12000, maxDrop:args.maxDrop??c.options?.maxDrop??dimensionDrop,fallPolicy,
+  const route = prepared ?? await search({ start, goal: floor(args), range, occupied, adaptive:args.excavate===true||budget>0,staticGeometry:args.excavate!==true&&budget===0,canDig:args.excavate===true?routeCanDig(c):()=>false, edgeCost:groundCost(c,view.getBlock,avoid), getBlock: view.getBlock, maxDistance: 128, maxNodes: 12000, maxDrop:args.maxDrop??c.options?.maxDrop??dimensionDrop,fallPolicy,
     bridgeBudget: typeof place === 'function' ? budget : 0, bridgeBlock: blocks[0]?.block || 'minecraft:cobblestone', canPlace:p=>editDecision(c,'place',p).allowed, signal }, { getRevision: view.getRevision });
   alive();
-  if (c.metrics.corrections !== plannedCorrections || ['x', 'y', 'z'].some(axis => Math.floor(c.state.position[axis]) !== start[axis])) throw new OMActionError('STALE_WORLD', "Start position changed during route search; replanning is required.");
+  const afterPlanning=currentFeet();
+  if (c.metrics.corrections !== plannedCorrections || ['x', 'y', 'z'].some(axis => afterPlanning[axis] !== start[axis])) throw new OMActionError('STALE_WORLD', "Start position changed during route search; replanning is required.");
   if (route.status !== 'planned') throw new OMActionError(route.failure?.code || 'NO_PATH', route.reason, route.failure?.evidence);
   c.navigationDebug={dimension:c.state.dimension,status:'running',startedAt:Date.now(),goal:floor(args),strategy:route.strategy||'local-astar',partial:route.partial===true,segment:segments,index:0,steps:route.steps.slice(0,512).map(step=>({kind:step.kind,position:{...step.position}})),truncated:route.steps.length>512};
   const corrections = c.metrics.corrections, coordination=createNavigationCoordination(c,signal);let segment=null, bridgeWalk=false;
-  let retry, completedSteps=0, placed=0, estimatedDamage=0;
+  let retry,preview, completedSteps=0, placed=0, estimatedDamage=0;
   const canReroute=()=>{
     // A detour cannot repair an exact, now-unsupported destination. Preserve
     // the original observation instead of exhausting A* on an impossible goal.
@@ -241,6 +246,11 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
     for (let i = 0; i < route.steps.length; i++) {
       c.navigationDebug.index=i;
       alive(); const step = route.steps[i];
+      if(!preview && route.partial && route.target && route.steps.length-i<=8 && !avoid.size &&
+         !args.excavate && !bridgeWalk && !c.navigationCoordinator &&
+         route.steps.slice(i).every(s=>s.kind==='walk')){
+        preview=previewGroundSegment(c,route.target,args,{signal,occupied,fallPolicy,maxDrop:args.maxDrop??c.options?.maxDrop??dimensionDrop});
+      }
       if(step.kind!=='walk')coordination.release();
       if (step.kind === 'bridge') {
         bridgeWalk=true; c.stopMovement({ sneak:true });
@@ -266,17 +276,17 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
       const last=shortcuts ? Math.max(straight,walkTarget(c.state,route.steps,i,comfortable)) : straight;
       const nextCell=route.steps[last+1]?.position;
       const endCell=route.steps[last].position;
-      const previousCell=route.steps[last-1]?.position??floor(c.state.position);
+      const previousCell=route.steps[last-1]?.position??currentFeet();
       const sameHeading=nextCell && nextCell.x-endCell.x===endCell.x-previousCell.x && nextCell.z-endCell.z===endCell.z-previousCell.z;
       const continuing=!bridgeWalk&&continuesWalk(c.state,route.steps,last,sameHeading?corridor:comfortable);
-      const originCell=floor(c.state.position);
+      const originCell=currentFeet();
       const shortcut=step.kind==='walk'&&route.steps.slice(i,last+1).some((s,n,a)=>n>0&&
         (s.position.x-a[n-1].position.x!==step.position.x-originCell.x||s.position.z-a[n-1].position.z!==step.position.z-originCell.z));
       // Keep crouching across narrow spans; verified wide ground permits running.
-      const endpoint = route.steps[last].position, target = { x: endpoint.x + .5, y: endpoint.y, z: endpoint.z + .5 };
+      const endpoint = route.steps[last].position, target = { x: endpoint.x + .5, y: endpoint.y-soulSandOffset(c.world.blockAt({...endpoint,y:endpoint.y-1})), z: endpoint.z + .5 };
       let until = Date.now() + 5000 + (last - i) * (bridgeWalk || natural ? 1200 : 700);
       const segmentStartedAt=Date.now();
-      segment={from:floor(c.state.position),to:{...endpoint},kind:step.kind,dimension:c.state.dimension,health:c.state.health,food:c.state.food};
+      segment={from:currentFeet(),to:{...endpoint},kind:step.kind,dimension:c.state.dimension,health:c.state.health,food:c.state.food};
       Object.assign(segment,c.navigationPolicy?.describeTransition?.(segment.from,segment.to,segment.kind),{startedAt:segmentStartedAt});
       const learnedContexts=[];let contextFrom=segment.from;
       for(let n=i;n<=last;n++){const s=route.steps[n];learnedContexts.push(c.navigationPolicy?.describeTransition?.(contextFrom,s.position,s.kind));contextFrom=s.position;}
@@ -312,7 +322,8 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
         // Check the remaining span. A closed door behind us cannot obstruct the next step.
         for (let check = cursor; check <= last; check++) {
           const p = route.steps[check].position;
-          if (!isAir(c.world.blockAt(p)) || !isAir(c.world.blockAt({ ...p, y: p.y + 1 })) || !isFullBlock(c.world.blockAt({ ...p, y: p.y - 1 })) || !volumeClearance({position:{x:p.x+.5,y:p.y,z:p.z+.5},getBlock:q=>c.world.blockAt(q)}).clear) throw new RouteObstructed('SUPPORT_CHANGED', 'The route lost support or clearance.');
+          const ground=c.world.blockAt({...p,y:p.y-1});
+          if (!isAir(c.world.blockAt(p)) || !isAir(c.world.blockAt({ ...p, y: p.y + 1 })) || !(isFullBlock(ground)||soulSandOffset(ground)) || !volumeClearance({position:{x:p.x+.5,y:p.y,z:p.z+.5},getBlock:q=>c.world.blockAt(q)}).clear) throw new RouteObstructed('SUPPORT_CHANGED', 'The route lost support or clearance.');
         }
         if(shortcut || (step.kind==='walk' && segment.from.x!==endpoint.x && segment.from.z!==endpoint.z)) {
           const origin={...c.state.position,y:target.y},delta={x:target.x-origin.x,z:target.z-origin.z};
@@ -374,6 +385,7 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
     }
     c.navigationDebug.status='completed';c.navigationDebug.index=route.steps.length;
   } catch(error){
+    preview?.cancel();
     c.navigationDebug.status=signal.aborted?'cancelled':'failed';
     c.navigationDebug.reason=error.message;
     // On the first physics tick a stationary grounded body can report one
@@ -398,22 +410,26 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
       if(segment)c.emit('navigationStep',{...segment,outcome:signal.aborted?'cancelled':'failure',healthAfter:c.state.health,durationMs:Date.now()-segment.startedAt,reason:error.message,failureCode:error.code||'ACTION_FAILED'});
       throw error;
     }
-  } finally { coordination.release();c.stopMovement(); }
+  } finally { coordination.release();c.stopMovement();if(signal.aborted)preview?.cancel(); }
   if(retry){
     // Release the previous reservation before waiting or asking for a new path.
     // A temporary obstacle is not evidence that a learned transition failed.
     c.metrics.navigationReplans=(c.metrics.navigationReplans??0)+1;
-    c.emit('navigationReplan',{code:retry.code,attempt:replans+1,from:floor(c.state.position),goal:floor(args)});
+    c.emit('navigationReplan',{code:retry.code,attempt:replans+1,from:currentFeet(),goal:floor(args)});
     await delay(100,undefined,{signal});
     alive();
     if(c.metrics.corrections!==corrections)throw new OMActionError('SERVER_CORRECTION','Position corrected while waiting to replan.');
     const next=await executeNavigate(c,{...args,routeLease:undefined},signal,{place,dig,replans:replans+1,segments,avoid});
     return {...next,steps:completedSteps+(next.steps??0),bridgeUsed:placed+(next.bridgeUsed??0),estimatedFallDamage:estimatedDamage+(next.estimatedFallDamage??0)};
   }
-  if(route.partial&&Math.max(...['x','y','z'].map(k=>Math.abs(Math.floor(c.state.position[k])-Math.floor(args[k]))))>range){
-    if(segments>=255||Math.hypot(c.state.position.x-start.x-.5,c.state.position.y-start.y,c.state.position.z-start.z-.5)<.5)throw new OMActionError('STUCK','The segmented route did not make bounded progress toward its goal.');
-    const next=await executeNavigate(c,{...args,routeLease:undefined},signal,{place,dig,replans,segments:segments+1});
+  if(route.partial&&Math.max(...['x','y','z'].map(k=>Math.abs(currentFeet()[k]-Math.floor(args[k]))))>range){
+    if(segments>=255||Math.hypot(c.state.position.x-start.x-.5,c.state.position.y-start.y,c.state.position.z-start.z-.5)<.5){
+      preview?.cancel();
+      throw new OMActionError('STUCK','The segmented route did not make bounded progress toward its goal.');
+    }
+    const next=await executeNavigate(c,{...args,routeLease:preview?.take()??undefined},signal,{place,dig,replans,segments:segments+1});
     return {...next,steps:route.steps.length+next.steps,bridgeUsed:(route.bridgeUsed||0)+(next.bridgeUsed||0),estimatedFallDamage:(route.fallDamage||0)+(next.estimatedFallDamage||0),segments:(next.segments||1)+1};
   }
+  preview?.cancel();
   return { ok: true, position: { ...c.state.position }, steps: route.steps.length, bridgeUsed: route.bridgeUsed || 0,estimatedFallDamage:route.fallDamage||0 };
 }

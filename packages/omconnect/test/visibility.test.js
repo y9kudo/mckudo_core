@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { traceVisibility } from '../index.js';
+import { visiblePlacementCell } from '../src/visibility.js';
 const air={name:'air',boundingBox:'empty',shapes:[]},stone={name:'stone',boundingBox:'block',shapes:[[0,0,0,1,1,1]]};
 const origin={x:.5,y:65.62,z:.5},target={x:5.5,y:65,z:.5};
+test('a partially visible shelter corner is reachable but a sealed corner is not',()=>{
+  const origin={x:-251.5092,y:66.62,z:-300.5664},target={x:-252.5,y:67.5,z:-299.5};
+  const getBlock=p=>(p.x===-253&&p.z===-301||p.y<67&&p.z===-300)?stone:air;
+  assert.equal(traceVisibility({origin,target,getBlock}).visible,false);
+  assert.equal(visiblePlacementCell(origin,target,getBlock),true);
+  assert.equal(visiblePlacementCell(origin,target,p=>p.z===-300&&p.x===-252?stone:getBlock(p)),false);
+  assert.equal(visiblePlacementCell(origin,target,()=>null),false);
+  assert.equal(visiblePlacementCell(origin,{...target,x:origin.x+4.5},()=>air),false);
+});
 
 test('visibility is blocked by real voxel shapes and by unknown chunks',()=>{
   assert.equal(traceVisibility({origin,target,getBlock:()=>air}).visible,true);

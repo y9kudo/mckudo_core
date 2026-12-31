@@ -63,7 +63,7 @@ export function createBlockTaxonomy(catalog, { classes = {}, tags = {} } = {}) {
 }
 
 /** Conservative base drops for resource planning. Probabilistic leaves/crop drops need dedicated skills. */
-export function resourceSources(catalog, { availableBlocks, taxonomy = createBlockTaxonomy(catalog) } = {}) {
+export function resourceSources(catalog, { availableBlocks, taxonomy = createBlockTaxonomy(catalog), legacyOres=!catalog.item('minecraft:raw_iron') } = {}) {
   if (!Array.isArray(availableBlocks)) throw new Error("Pass the observations availableBlocks.");
   return [...new Set(availableBlocks.map(resourceId))].flatMap(id => {
     const b = catalog.block(id); if (!b || b.diggable === false) return [];
@@ -71,6 +71,8 @@ export function resourceSources(catalog, { availableBlocks, taxonomy = createBlo
     // These names have deterministic minimum drops without Silk Touch or Fortune.
     const n = id.split(':')[1], ore = n.replace(/^deepslate_/, '');
     const outputs = { iron_ore: 'raw_iron', gold_ore: 'raw_gold', copper_ore: 'raw_copper', coal_ore: 'coal', diamond_ore: 'diamond', emerald_ore: 'emerald', redstone_ore: 'redstone', lapis_ore: 'lapis_lazuli', nether_quartz_ore: 'quartz', nether_gold_ore: 'gold_nugget',glowstone:'glowstone_dust', stone: 'cobblestone', deepslate: 'cobbled_deepslate' };
+    if(legacyOres && (n.startsWith('deepslate_')||ore==='copper_ore'))return [];
+    if(legacyOres && ['iron_ore','gold_ore'].includes(ore))outputs[ore]=ore;
     const item = id.startsWith('minecraft:') ? resourceId(outputs[ore] || n) : b.drops?.length === 1 ? b.drops[0] : null;
     return item && catalog.item(item) ? [{ item, block: id, tools: [...(b.harvestTools || [])] }] : [];
   });

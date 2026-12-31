@@ -31,6 +31,167 @@ function bypass() {
   return cells;
 }
 
+test('a miner with diamonds but no portable table climbs toward a known workbench before a distant mineshaft log',()=>{
+  const bench={name:id('crafting_table'),position:point(3,37,0)};
+  const log={name:id('oak_log'),position:point(49,-6,0)};
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],[key(bench.position),'crafting_table'],[key(log.position),'oak_log'],['48,-6,0','air']]);
+  const {observe}=fixture({base:()=> 'stone',cells,targets:{diamond_pickaxe:1}});
+  const stock={diamond:6,stick:2,iron_pickaxe:1,birch_planks:3};
+  const step=observe(position,stock,[bench,log]);
+  assert.equal(step.skill,'dig');
+  assert.equal(step.args.block,id('stone'));
+  assert.equal(step.args.y,12);
+  const ready=observe(position,{...stock,crafting_table:1},[bench,log]);
+  assert.equal(ready.skill,'ensureStation');
+});
+
+test('a miner looking for animals uses a real surface landmark instead of pursuing unseen mobs',()=>{
+  const cells=new Map([['0,10,0','air'],['0,11,0','air']]);
+  const {observe}=fixture({cells,base:()=> 'stone',targets:{'minecraft:feather':2}});
+  const stock={stone_pickaxe:1},chicken={name:'chicken',id:'3',position:point(2,10)};
+  const step=observe(position,stock,[tree],{entities:[{...chicken,visible:false}]});
+  assert.equal(step.skill,'dig');
+  assert.equal(step.args.block,id('stone'));
+  assert.equal(step.args.y,12);
+  const seen=observe(position,stock,[tree],{entities:[{...chicken,visible:true}]});
+  assert.equal(seen.skill,'combat');
+  assert.equal(seen.args.entityId,chicken.id);
+});
+
+test('distant poultry guide a walk without excavation, bridging or a blind attack',()=>{
+  const get=entities=>fixture({base:p=>p.y<10?'stone':'air',targets:{'minecraft:feather':4}})
+    .observe(position,{},[],{entities});
+  const bird={name:'chicken',id:'8',position:point(56,10),visible:null};
+  const action=get([bird]);
+  assert.equal(action.skill,'navigate');
+  assert.deepEqual([action.args.x,action.args.range,action.args.bridge,action.args.excavate],[56,3,false,false]);
+  for(const flags of [{isBaby:true},{named:true},{kind:'player'}])assert.notEqual(get([{...bird,...flags}])?.args.x,56);
+  assert.notEqual(get([bird,{name:'zombie',hostile:true,position:point(1,10)}])?.args.x,56);
+});
+
+test('a failed mob approach leaves the next safe visible target eligible',()=>{
+  const {observe,reactor}=fixture({targets:{'minecraft:feather':1}});
+  const chickens=[4,6].map(x=>({name:'chicken',id:String(x),position:point(x,10),visible:true}));
+  const step=()=>observe(position,{},[],{entities:chickens});
+  const first=step();
+  assert.equal(first.args.x,4);
+  reactor.recordResult({outcome:'failure',detail:'No path.'},first);
+  assert.equal(step().args.x,6);
+});
+
+test('a distant surface obsidian deposit redirects the deep miner to a supported ascent',()=>{
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],['1,65,0','obsidian'],['1,66,0','air']]);
+  const {observe}=fixture({cells,base:()=> 'stone',targets:{'minecraft:obsidian':14}});
+  const step=observe(position,{diamond_pickaxe:1,stone_pickaxe:1},[{name:id('obsidian'),position:point(1,65)}]);
+  assert.equal(step.skill,'dig');
+  assert.equal(step.args.block,id('stone'));
+  assert.equal(step.args.y,12);
+});
+
+test('a low valley tree cannot lure a miner through a solid tunnel roof',()=>{
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],['19,10,0','oak_log'],['18,10,0','air']]);
+  const {observe}=fixture({cells,base:()=> 'stone'});
+  const action=observe(position,{stone_pickaxe:1},[tree,{name:id('oak_log'),position:point(19,10)}]);
+  assert.equal(action.skill,'dig');
+  assert.equal(action.args.block,id('stone'));
+  assert.equal(action.args.dropRequired,false);
+  assert.ok(Math.hypot(action.args.x,action.args.z)<=1);
+});
+
+test('an arrow stockpile can use a small complete batch without collecting all feathers first',()=>{
+  const {observe}=fixture({targets:{'minecraft:arrow':128}});
+  const step=observe(position,{arrow:1,feather:4,flint:4,stick:4},[table]);
+  assert.equal(step.skill,'craft');
+  assert.equal(step.args.item,id('arrow'));
+  assert.equal(step.args.count,16);
+});
+
+test('reusing gravel needs open supported terrain and respects the gravel reserve',()=>{
+  const options={targets:{'minecraft:flint':1},base:p=>p.y<10?'stone':'air'};
+  const {observe,cells}=fixture(options);
+  const place=observe(position,{gravel:1},[]);
+  assert.deepEqual(place,{skill:'place',args:{x:1,y:10,z:0,block:id('gravel')}});
+  cells.set(key(point(1,10)),'gravel');
+  assert.equal(observe(position,{},[{name:id('gravel'),position:point(1,10)}]).skill,'dig');
+  const reserved=fixture({...options,targets:{'minecraft:flint':1,'minecraft:gravel':1}});
+  assert.notEqual(reserved.observe(position,{gravel:1},[])?.skill,'place');
+  const blocked=fixture({...options,protectedCell:key(point(1,10))});
+  assert.equal(blocked.observe(position,{gravel:1},[]).args.z,1);
+  const unknown=fixture({...options,base:p=>p.y<10?null:'air'});
+  assert.notEqual(unknown.observe(position,{gravel:1},[])?.skill,'place');
+});
+
+test('a deep gravel deposit triggers a supported descent for flint',()=>{
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],['3,2,0','gravel']]);
+  const {observe}=fixture({cells,base:()=> 'stone',targets:{'minecraft:flint':1}});
+  const step=observe(position,{stone_pickaxe:1},[{name:id('gravel'),position:point(3,2)}]);
+  assert.equal(step.skill,'dig');
+  assert.equal(step.args.block,id('stone'));
+  assert.ok(step.args.y>=9);
+  const buried=new Map([...cells,['2,10,0','gravel'],['4,2,0','air']]);
+  const layered=fixture({cells:buried,base:()=> 'stone',targets:{'minecraft:flint':1}});
+  const pick=layered.observe(position,{stone_pickaxe:1},[point(2,10),point(3,2)].map(position=>({name:id('gravel'),position})));
+  assert.equal(pick.args.block,id('stone'));
+  assert.ok(pick.args.y>=9);
+});
+test('continue the last four steps to buried gravel rather than tunneling to a far exposed gravel face',()=>{
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],['2,6,0','gravel'],['15,28,0','gravel'],['15,29,0','air']]);
+  const {observe}=fixture({cells,base:()=> 'stone',targets:{'minecraft:flint':1}});
+  const next=observe(position,{iron_pickaxe:1},[point(2,6),point(15,28)].map(position=>({name:id('gravel'),position})));
+  assert.equal(next.args.block,id('stone'));
+  assert.equal(next.args.x,1);
+});
+
+test('a long walk to a furnace cannot consume the smelting action budget',()=>{
+  const {observe}=fixture({targets:{'minecraft:iron_ingot':2}});
+  const stock={raw_iron:2,coal:1},furnace={name:id('furnace'),position:point(23,10)};
+  assert.equal(observe(position,stock,[furnace]).skill,'ensureStation');
+  assert.equal(observe(point(21,10),stock,[furnace]).skill,'smelt');
+});
+
+test('a failed furnace approach followed by a missing workbench starts a new supply plan',()=>{
+  const furnace={name:id('furnace'),position:point(20,10)};
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],['20,10,0','furnace']]);
+  const {observe,reactor}=fixture({cells,base:()=> 'stone',targets:{iron_ingot:1}});
+  const stock={raw_iron:1,coal:1,cobblestone:9,iron_pickaxe:1};
+  const first=observe(position,stock,[furnace,tree]);
+  assert.equal(first.skill,'ensureStation');
+  reactor.recordResult({outcome:'failure',failure:{code:'INSUFFICIENT_RESOURCES',evidence:{facts:{missingStation:id('crafting_table')}}}},first);
+  const next=observe(position,stock,[furnace,tree]);
+  assert.equal(next?.skill,'dig');
+  assert.equal(next.args.y,12);
+});
+
+test('fuel gathering uses an observed tree above the mine before a remote log behind rock',()=>{
+  const grove={name:id('birch_log'),position:point(14,67,1)};
+  const timber={name:id('oak_log'),position:point(48,-6,0)};
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],[key(grove.position),'birch_log'],[key(timber.position),'oak_log'],['47,-6,0','air']]);
+  const {observe}=fixture({base:()=> 'stone',cells,targets:{gold_ingot:2}});
+  const action=observe(position,{raw_gold:2,iron_pickaxe:1,furnace:1},[grove,timber]);
+  assert.equal(action.skill,'dig');
+  assert.equal(action.args.block,id('stone'));
+  assert.ok(action.args.y>=11);
+});
+test('a miner gathers remaining exposed iron before leaving a vein for a second furnace batch',()=>{
+  const face={name:id('iron_ore'),position:point(1,11)};
+  const stove={name:id('furnace'),position:point(-1,10)};
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],[key(face.position),'iron_ore'],[key(stove.position),'furnace']]);
+  const {observe}=fixture({base:()=> 'stone',cells,targets:{iron_ingot:7}});
+  const stock={iron_pickaxe:1,raw_iron:2,coal:1};
+  assert.equal(observe(position,stock,[face,stove]).args.block,id('iron_ore'));
+  cells.set(key(face.position),'air');
+  const batch=observe(position,{...stock,raw_iron:3},[stove]);
+  assert.equal(batch.skill,'smelt');
+  assert.equal(batch.args.count,2);
+});
+test('an exposed coal face is usable as furnace fuel before a remote wood search',()=>{
+  const cells=new Map([['0,10,0','air'],['0,11,0','air'],['1,11,0','coal_ore']]);
+  const {observe}=fixture({cells,base:()=> 'stone',targets:{iron_ingot:1}});
+  const action=observe(position,{stone_pickaxe:1,raw_iron:1,furnace:1},[tree,{name:id('coal_ore'),position:point(1,11)}]);
+  assert.equal(action.skill,'dig');
+  assert.equal(action.args.block,id('coal_ore'));
+});
+
 test('a protected ceiling leads to a two-cell side passage, then a confirmed climb',()=>{
   const cells=bypass();
   cells.set('0,12,0','stone');

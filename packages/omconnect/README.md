@@ -1,6 +1,6 @@
 # OMConnect
 
-**Independent Minecraft Java client · Version Arthas · `1.0.0-Arthas-beta3` · Created by y9kudo · MIT.**
+**Independent Minecraft Java client · Version Arthas · `1.0.0-Arthas-beta4` · Created by y9kudo · MIT.**
 
 Ground navigation uses `movementStyle: 'natural'` by default. Choose `'classic'` for the previous steering behavior. Build its independent installation archive with `npm.cmd pack --ignore-scripts` from this directory. Existing client APIs remain available; the new navigation APIs are additive.
 
@@ -10,10 +10,10 @@ OMVectorize supplies ground routes, swimming, body clearance and elytra trajecto
 
 ## Install a local build
 
-Use Node.js 24. Build `omconnect-1.0.0-Arthas-beta3.tgz`, copy it to your application's folder and run:
+Use Node.js 24. Build `omconnect-1.0.0-Arthas-beta4.tgz`, copy it to your application's folder and run:
 
 ```powershell
-npm.cmd install .\omconnect-1.0.0-Arthas-beta3.tgz
+npm.cmd install .\omconnect-1.0.0-Arthas-beta4.tgz
 ```
 
 Installation resolves dependencies through npm. Publication of this development build is separate from building the archive; the package is not published to the npm registry.
@@ -41,7 +41,17 @@ This gathers a reachable member of the observed logs class. It is not an autonom
 
 ## Versions and authentication
 
-Native high-level profiles cover **Java 1.21 and 1.21.1**. The version API reports the available transport, catalog and native actions separately. A separately supplied 26.3 profile is experimental.
+Java 1.21 and 1.21.1 support direct gameplay. A local ViaProxy 3.5.1 listener was used for 40 additional Java releases from 1.16 to 26.4.1. All 42 passed separate local movement and crafting trials. These checks cover offline Survival on disposable servers. See the [release matrix](https://github.com/y9kudo/mckudo_core/blob/main/docs/VERSIONS.md).
+
+```js
+import {resolveJavaRoute, viaProxyArgs, localJavaServerProperties} from 'omconnect';
+
+const target = {host:'127.0.0.1', port:25565, version:'1.16.5', auth:'offline', viaProxy:{port:25568}};
+console.log(resolveJavaRoute(target), localJavaServerProperties(target));
+console.log(viaProxyArgs(target));
+```
+
+The proxy is a separately installed process. The SDK only prepares arguments and connects to the specified local listener. For a 26.4.1 backend set `network-compression-threshold=-1` on the private test server. Keep both ports on loopback.
 
 ```js
 import { createVersionAPI, versionSupport } from 'omconnect';

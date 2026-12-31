@@ -16,6 +16,20 @@ function fixture(terrain,items=[]) {
 }
 async function planned(controller){for(let i=0;i<100&&controller.snapshot().planning;i++)await tick();assert.equal(controller.snapshot().planning,false);}
 
+test('a planning timeout permits one verified ascent only when excavation is allowed and the client remains live',async()=>{
+  for(const [excavate,disconnected,expected] of [[true,false,'navigate'],[false,false,undefined],[true,true,undefined]]){
+    const f=fixture(p=>p.y<=100||p.x===1&&p.z===0&&p.y===101?stone:air);
+    const planner=async()=>{throw new DOMException('Time limit','TimeoutError');};
+    const goal=createNavigationGoal({...f,position:{x:4,y:106,z:0},bridge:false,excavate,planner});
+    goal.react(f.observation());
+    await planned(goal);
+    if(disconnected)f.client.connectionAbort.abort();
+    const step=goal.react(f.observation());
+    assert.equal(step.action?.skill,expected);
+    if(expected)assert.equal(step.action.args.y,102);
+  }
+});
+
 test('after a blocked ascent search a safe lateral move can be reversed if the exit closes',async()=>{
   const wall={...stone,name:'bedrock',diggable:false};
   const open=new Set(['0,101,0','0,102,0','1,101,0','1,102,0','1,103,0','2,102,0','2,103,0']);

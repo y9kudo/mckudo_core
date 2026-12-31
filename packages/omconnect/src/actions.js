@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { planRouteAsync,planRouteToAnyAsync, readRouteWorld, isAir, isFullBlock, isHazard } from './navigation.js';
 import {leaseNavigationRoute} from './route-lease.js';
 import {groundCost} from './ground-preference.js';
+import {cloudEscape} from './cloud-escape.js';
 import { weaponProfile, shieldFaces } from './combat.js';
 import {executeCombat,combatGeometry} from './combat-runtime.js';
 import { solveAim } from './projectiles.js';
@@ -26,18 +27,26 @@ import {labelStorage} from './signs.js';
 import {executeFly} from './flight.js';
 import {climbLadder} from './ladder.js';
 import {bridgeTo} from './bridge.js';
-import {predictFallLanding,planPearlEscape} from './fall-safety.js';
+import {predictFallLanding,planPearlEscape,planIslandPearl} from './fall-safety.js';
 import {perchedDragonHead} from './dragon-melee.js';
 import {executeCreativeFly} from './creative-flight.js';
 import {barter} from './bartering.js';
 import {planRetreatExcavation} from './retreat.js';
-import {traceVisibility} from './visibility.js';
+import {traceVisibility,visiblePlacementCell} from './visibility.js';
 export { miningTime, chooseMiningTool } from './equipment.js';
 export const OM_SKILLS = Object.freeze(['barter', 'creativeTake', 'creativeFly', 'potFlower', 'bridgeTo', 'climbLadder', 'fly', 'inspectStorage', 'takeStorage', 'depositStorage', 'labelStorage', 'swim', 'menuClick', 'mount', 'dismount', 'look', 'lookAtPlayer', 'lootChest', 'select', 'equipArmor', 'prepareBed', 'sleep', 'goto', 'navigate', 'pillar', 'descendPillar', 'evade', 'dig', 'gather', 'collect', 'place', 'craft', 'smith', 'ensureStation', 'smelt', 'attack', 'attackDragon', 'combat', 'guard', 'waterGuard', 'waterClutch', 'escapePearl', 'shoot', 'drop', 'eat', 'wait', 'ignitePortal', 'fillEndFrame', 'throwEye', 'enterPortal']);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const floor = p => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) });
 const center = p => ({ x: p.x + 0.5, y: p.y + 0.5, z: p.z + 0.5 });
+// Vanilla resolves the bucket ray on the item-use packet after the block
+// interaction. Do not repeat an interaction already confirmed by the server.
+function useBucket(c,position,fill=false){
+  const held=c.inventory.held()?.name;
+  if(held!==(fill?'bucket':'water_bucket'))return;
+  if((c.world.blockAt(position)?.name==='water')!==fill)return;
+  c.write('use_item',{hand:0,sequence:++c.sequence,rotation:{x:c.state.yaw,y:c.state.pitch}});
+}
 const name = value => { if (typeof value !== 'string' || !/^(minecraft:)?[a-z0-9_]+$/.test(value)) throw new Error("Requires vanilla ID item/block."); return value.replace(/^minecraft:/, ''); };
 const alive = (c, signal) => { signal.throwIfAborted(); if (c.state.health <= 0 || c.state.status !== 'ready') throw new Error("Agent is unavailable."); };
 function visible(c, target) {
@@ -84,7 +93,16 @@ async function navigate(c, args, signal) {
 async function emptyHand(c, signal) {
   if (!c.inventory.held()) return;
   const empty = Array.from({ length: 36 }, (_, i) => 9 + i).filter(i => !c.inventory.slots[i]).sort((a,b) => Number(b >= 36) - Number(a >= 36))[0];
-  if (empty === undefined) throw new Error("You need a free slot to fight; Items not automatically discarded.");
+  if (empty === undefined) {
+    // Breaking soil while holding a plain building block uses hand speed,
+    // does not consume the stack and avoids wearing out a reserved pickaxe.
+    const block=c.inventory.items().find(i=>i.slot<=44&&
+      /^(dirt|cobblestone|cobbled_deepslate|andesite|diorite|granite|tuff)$/.test(i.name)&&
+      !i.raw?.components?.length&&!i.raw?.removeComponents?.length&&!i.raw?.nbtData);
+    if(!block)throw new Error("Free a slot to mine by hand. Items are never discarded automatically.");
+    if(c.inventory.held()?.slot!==block.slot)await select(c,block,signal);
+    return;
+  }
   if (empty >= 36) { c.inventory.selected = empty - 36; c.write('held_item_slot', { slotId: c.inventory.selected }); }
   else {
     const revision = c.inventory.revision, heldSlot = 36 + c.inventory.selected;
@@ -96,8 +114,9 @@ async function emptyHand(c, signal) {
 async function approach(c, position, signal, {forPlacement=false,preferFlight=false,preferBelow=false}={}) {
   await settleGround(c,signal);
   const aim = center(position), eye = () => ({ ...c.state.position, y: c.state.position.y + 1.62 });
+  const inSight=origin=>forPlacement?visiblePlacementCell(origin,aim,q=>c.world.blockAt(q)):visible(c,aim);
   const occupying=()=>forPlacement&&Math.abs(c.state.position.x-aim.x)<.8&&Math.abs(c.state.position.z-aim.z)<.8&&position.y>=Math.floor(c.state.position.y)&&position.y<=Math.floor(c.state.position.y)+1;
-  if (!occupying()&&distance(eye(), aim) <= 4.3 && visible(c, aim)&&(!preferFlight||c.state.creativeFlying)&&(!preferBelow||eye().y<aim.y)) return;
+  if (!occupying()&&distance(eye(), aim) <= 4.3 && inSight(eye())&&(!preferFlight||c.state.creativeFlying)&&(!preferBelow||eye().y<aim.y)) return;
   if(forPlacement&&c.state.gameMode==='creative'&&c.state.allowFlying){
     const hover=[];
     for(const dy of [-2,-1,0,1,2,3])for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
@@ -110,7 +129,7 @@ async function approach(c, position, signal, {forPlacement=false,preferFlight=fa
     hover.sort((a,b)=>score(a)-score(b));
     for(const p of hover.slice(0,12)){
       try{await executeCreativeFly(c,{...p,land:false,direct:true,pathfind:true},signal);}catch(error){signal.throwIfAborted();continue;}
-      if(!occupying()&&distance(eye(),aim)<=4.3&&visible(c,aim))return;
+      if(!occupying()&&distance(eye(),aim)<=4.3&&inSight(eye()))return;
     }
   }
   const candidates = [];
@@ -119,9 +138,10 @@ async function approach(c, position, signal, {forPlacement=false,preferFlight=fa
     if(forPlacement&&p.x===position.x&&p.z===position.z&&Math.abs(p.y-position.y)<2)continue;
     const candidateEye={x:p.x+.5,y:p.y+1.62,z:p.z+.5};
     if (distance(candidateEye,aim)>4.3) continue;
+    if (!isAir(c.world.blockAt(p)) || !isAir(c.world.blockAt({ ...p, y: p.y + 1 })) || !isFullBlock(c.world.blockAt({ ...p, y: p.y - 1 }))) continue;
     // Reject blind ledges before walking there. The target itself is the ray endpoint.
-    if(!traceVisibility({origin:candidateEye,target:aim,maxDistance:4.3,getBlock:q=>q.x===position.x&&q.y===position.y&&q.z===position.z?{shapes:[]}:c.world.blockAt(q)}).visible)continue;
-    if (isAir(c.world.blockAt(p)) && isAir(c.world.blockAt({ ...p, y: p.y + 1 })) && isFullBlock(c.world.blockAt({ ...p, y: p.y - 1 }))) candidates.push(p);
+    if(forPlacement?!inSight(candidateEye):!traceVisibility({origin:candidateEye,target:aim,maxDistance:4.3,getBlock:q=>q.x===position.x&&q.y===position.y&&q.z===position.z?{shapes:[]}:c.world.blockAt(q)}).visible)continue;
+    candidates.push(p);
   }
   candidates.sort((a, b) => distance(a, c.state.position) - distance(b, c.state.position));
   const maxDrop=c.options?.maxDrop??(c.state.dimension==='minecraft:overworld'?16:3);
@@ -132,14 +152,14 @@ async function approach(c, position, signal, {forPlacement=false,preferFlight=fa
     while(remaining.length){
       const view=readRouteWorld(c.world),revision=view.getRevision(),start=floor(c.state.position);
       const occupied=p=>[...c.entities.values()].some(e=>e.kind==='player'&&e.gameMode!==3&&String(e.id)!==String(c.state.entityId)&&e.position&&Math.abs(e.position.y-p.y)<1.8&&Math.hypot(e.position.x-p.x-.5,e.position.z-p.z-.5)<.8);
-      const route=await planRouteToAnyAsync({start,goals:remaining,getBlock:view.getBlock,occupied,edgeCost:groundCost(c,view.getBlock),canDig:excavate?routeCanDig(c):()=>false,maxNodes:6000,maxDistance:128,maxDrop,fallPolicy,signal},{getRevision:view.getRevision});
+      const route=await planRouteToAnyAsync({start,goals:remaining,getBlock:view.getBlock,occupied,edgeCost:groundCost(c,view.getBlock),canDig:excavate?routeCanDig(c):()=>false,adaptive:excavate,maxNodes:6000,maxDistance:128,maxDrop,fallPolicy,signal},{getRevision:view.getRevision});
       c.metrics.approachSearches=(c.metrics.approachSearches||0)+1;
       if(route.status!=='planned')break;
       const p=route.selectedGoal,index=remaining.findIndex(q=>q.x===p.x&&q.y===p.y&&q.z===p.z);remaining.splice(index,1);
       const args={...p,range:0,excavate,maxDrop,bridge:false},lease=leaseNavigationRoute(c,route,start,args,()=>view.getRevision()===revision);
       if(lease)args.routeLease=lease;
       try{await navigate(c,args,signal);}catch(error){signal.throwIfAborted();lastError=error;continue;}
-      if(!occupying()&&distance(eye(),aim)<=4.3&&visible(c,aim))return;
+      if(!occupying()&&distance(eye(),aim)<=4.3&&inSight(eye()))return;
     }
   }
   throw lastError || new Error("No reachable position with line of sight to the target block.");
@@ -155,7 +175,7 @@ async function dig(c, args, signal) {
     const adjacent = c.world.blockAt({ x: position.x + dx, y: position.y + dy, z: position.z + dz });
     if (!adjacent || isHazard(adjacent) || dy === 1 && ['sand', 'gravel', 'anvil', 'pointed_dripstone'].includes(adjacent.name)) throw new Error("Liquid close by, Falling block or unknown area.");
   }
-  const tool = chooseMiningTool(c.registry, b, c.inventory.items(), { held: c.inventory.held(), onGround: c.state.onGround, preservePickaxeTier:args.preservePickaxeTier,requireHarvest:args.dropRequired!==false });
+  const tool = chooseMiningTool(c.registry, b, c.inventory.items(), { held: c.inventory.held(), onGround: c.state.onGround, preservePickaxeTier:args.preservePickaxeTier,requireHarvest:args.dropRequired!==false,finishBasicPickaxes:c.options?.finishBasicPickaxes });
   if (!tool) throw new Error("No tool capable of harvesting the drop.");
   if (tool.item && tool.item.slot !== c.inventory.held()?.slot) await select(c, tool.item, signal);
   if (!tool.item) await emptyHand(c, signal);
@@ -231,6 +251,10 @@ export async function runAction(c, action, signal) {
   if (skill === 'descendPillar') return descendPillar(c,args,signal,{select});
   if (skill === 'evade') {
     if (!point(args.from)) throw new Error("evade.from: Need a known point of danger.");
+    if(c.state.dimension==='minecraft:the_end'){
+      const exit=await cloudEscape(c,signal);
+      if(exit)return navigate(c,exit,signal);
+    }
     const here=floor(c.state.position), candidates=[];
     const localRetreat=async()=>{
       const control=combatControl(c.state,args.from,'retreat',p=>c.world.blockAt(p));
@@ -314,6 +338,38 @@ export async function runAction(c, action, signal) {
     const count = args.count ?? 1;
     if (!Number.isInteger(count) || count < 1 || count > 64 || c.inventory.count(name(args.item)) < count) throw new Error("drop: requires 1–64 available subject matter.");
     const initial = c.inventory.count(name(args.item));
+    if(args.spoilSlot!==undefined){
+      const item=c.inventory.items().find(i=>i.slot===args.spoilSlot&&i.name===name(args.item));
+      if(!item||item.slot!==args.spoilSlot||item.slot<9||item.slot>44||item.count!==count||
+          !Number.isSafeInteger(args.keep)||args.keep<0||initial-count<args.keep||
+          item.raw?.components?.length||item.raw?.removeComponents?.length||item.raw?.nbtData)
+        throw new Error('The surplus stack changed before it could be set down.');
+      // Face a clear passage when possible. A stack dropped against the
+      // adjacent wall immediately lands back inside the pickup radius.
+      const p=floor(c.state.position);
+      const passage=[[1,0],[-1,0],[0,1],[0,-1]].map(([x,z])=>{
+        let space=0;
+        for(let i=1;i<=4;i++){
+          const q={x:p.x+x*i,y:p.y+1,z:p.z+z*i};
+          if(!isAir(c.world.blockAt(q))||!isAir(c.world.blockAt({...q,y:q.y-1})))break;
+          space++;
+        }
+        return {x,z,space};
+      }).sort((a,b)=>b.space-a.space)[0];
+      if(passage.space>=2){
+        c.lookAt({x:p.x+.5+passage.x*4,y:p.y+1.65,z:p.z+.5+passage.z*4},{signal});
+        await c.waitForLook?.({signal});
+      }
+      await select(c,item,signal);
+      const held=c.inventory.held();
+      if(!held||held.name!==item.name||held.count!==count||JSON.stringify(held.raw)!==JSON.stringify(item.raw)||
+         c.inventory.count(item.name)-count<args.keep)throw new Error('The held surplus stack changed.');
+      alive(c,signal);
+      c.write('block_dig',{status:3,location:{x:0,y:0,z:0},face:0,sequence:++c.sequence});
+      c.write('window_click',{windowId:0,stateId:-1,slot:-999,mouseButton:0,mode:0,changedSlots:[],cursorItem:{itemCount:0}});
+      await c.waitFor(()=>!c.inventory.held()&&c.inventory.count(item.name)===initial-count,{event:'inventory',signal,timeoutMs:3000});
+      return {ok:true,serverConfirmed:true,lost:count};
+    }
     for (let i = 0; i < count; i++) {
       await select(c, args.item, signal); const before = c.inventory.count(name(args.item));
       c.write('block_dig', { status: 4, location: { x: 0, y: 0, z: 0 }, face: 0, sequence: ++c.sequence });
@@ -445,13 +501,15 @@ export async function runAction(c, action, signal) {
     c.lookAt(center(below));await c.waitForLook?.({signal});
     if(!isAir(c.world.blockAt(foot))||!isFullBlock(c.world.blockAt(below)))throw new Error("The base changed during the preparation of the water.");
     c.write('block_place',{hand:0,location:below,direction:1,cursorX:.5,cursorY:1,cursorZ:.5,insideBlock:false,sequence:++c.sequence});
+    useBucket(c,foot);
     await c.waitFor(()=>c.world.blockAt(foot)?.name==='water',{signal,event:'block',timeoutMs:3000});
     return {ok:true,serverConfirmed:true,position:foot};
   }
   if (skill === 'escapePearl') {
     if(!c.inventory.count('ender_pearl'))throw new Error("No Kreyle pearls for emergency throw.");
     c.stopMovement();await select(c,'ender_pearl',signal);
-    const plan=planPearlEscape(c.state,p=>c.world.blockAt(p),{endermen:c.entities.values()});
+    const plan=args.island===true?planIslandPearl(c.state,p=>c.world.blockAt(p),c.entities.values()):
+      planPearlEscape(c.state,p=>c.world.blockAt(p),{endermen:c.entities.values()});
     if(!plan)throw new Error("No confirmed wide area for safe throwing of pearls.");
     const yaw=plan.yaw*Math.PI/180,pitch=plan.pitch*Math.PI/180,s=c.state.position;
     c.lookAt({x:s.x-Math.sin(yaw)*Math.cos(pitch)*20,y:s.y+1.62-Math.sin(pitch)*20,z:s.z+Math.cos(yaw)*Math.cos(pitch)*20},{signal,immediate:true});
@@ -459,7 +517,11 @@ export async function runAction(c, action, signal) {
     const before=c.inventory.count('ender_pearl');
     c.write('use_item',{hand:0,sequence:++c.sequence,rotation:{x:c.state.yaw,y:c.state.pitch}});
     await c.waitFor(()=>c.inventory.count('ender_pearl')<before,{signal,event:'inventory',timeoutMs:1500});
-    return {ok:true,serverConfirmed:true,thrown:true,landingConfirmed:false,plan};
+    if(args.island===true){
+      await c.waitFor(()=>c.state.onGround&&distance(c.state.position,plan.landing)<6,
+        {event:'physics',signal,timeoutMs:Math.ceil(plan.ticks*50)+2500});
+    }
+    return {ok:true,serverConfirmed:true,thrown:true,landingConfirmed:args.island===true,plan};
   }
   if (skill === 'waterClutch') {
     if(c.state.dimension==='minecraft:the_nether')throw new Error("Water evaporates in the Nether; waterClutch unavailable.");
@@ -478,12 +540,14 @@ export async function runAction(c, action, signal) {
         assertEdit(c,'place',foot);
         c.lookAt({x:foot.x+.5,y:foot.y,z:foot.z+.5},{signal,immediate:true});
         c.write('block_place',{hand:0,location:landing.support,direction:1,cursorX:.5,cursorY:1,cursorZ:.5,insideBlock:false,sequence:++c.sequence});
+        useBucket(c,foot);
         await c.waitFor(()=>c.world.blockAt(foot)?.name==='water',{signal,event:'block',timeoutMs:1000});
         try{await c.waitFor(()=>c.state.onGround,{signal,event:'physics',timeoutMs:4000});}catch{return {ok:true,waterPlaced:true,recovered:false};}
         if(!c.inventory.count('bucket')||c.world.blockAt(foot)?.name!=='water')return {ok:true,waterPlaced:true,recovered:false};
         try{
           await select(c,'bucket',signal);const before=c.inventory.count('water_bucket');c.lookAt({x:foot.x+.5,y:foot.y+.5,z:foot.z+.5},{signal,immediate:true});
           c.write('block_place',{hand:0,location:foot,direction:1,cursorX:.5,cursorY:.5,cursorZ:.5,insideBlock:false,sequence:++c.sequence});
+          useBucket(c,foot,true);
           await c.waitFor(()=>c.inventory.count('water_bucket')>before,{signal,event:'inventory',timeoutMs:1000});
           return {ok:true,waterPlaced:true,recovered:true};
         }catch{return {ok:true,waterPlaced:true,recovered:false};}
@@ -567,7 +631,9 @@ async function shootAttempt(c, args, signal, onRelease=()=>{}) {
   const aim = stage => {
     const e = target(), s = c.state;
     const motion = c.entityMotion.sample(e), getBlock = p => c.world.blockAt(p);
-    const height = e.kind === 'player' ? ({1:.6,2:.2,3:.6,4:.6,5:1.5})[e.metadata?.pose]??1.8 : c.registry.entitiesByName[e.name]?.height??1.8;
+      // The main dragon entity is a multipart container. Aim through the
+      // body hitbox, below the midpoint of the enclosing render bounds.
+      const height = e.name==='ender_dragon'?3.6:e.kind === 'player' ? ({1:.6,2:.2,3:.6,4:.6,5:1.5})[e.metadata?.pose]??1.8 : c.registry.entitiesByName[e.name]?.height??1.8;
     const solution = solveAim({ origin: { ...s.position, y: s.position.y + 1.52 }, target: { ...e.position, y: e.position.y + height / 2 }, targetVelocity: motion.velocity,
       predictTarget: entityPrediction(e, { ...motion, height, getBlock }),
       inheritedVelocity: { x: s.velocity.x, y: s.onGround ? 0 : s.velocity.y, z: s.velocity.z }, weapon, chargeTicks, getBlock });

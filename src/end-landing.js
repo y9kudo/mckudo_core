@@ -1,0 +1,75 @@
+import {isAir,isFullBlock} from './navigation.js';
+import {routeCanDig,bridgeMaterials} from '../packages/omconnect/src/movement.js';
+import {planSafeAscent} from '../packages/omconnect/src/ascent.js';
+import {editDecision} from '../packages/omconnect/src/protection.js';
+
+import {planIslandPearl} from '../packages/omconnect/src/fall-safety.js';
+
+const floor=p=>({x:Math.floor(p.x),y:Math.floor(p.y),z:Math.floor(p.z)});
+const stone=b=>b?.name==='end_stone';
+const step=(action,reason)=>({action,priority:820,reason});
+
+/** A new End arrival may have no walking connection to the mainland.
+ * Find a shore in loaded blocks before committing any bridge material.
+ * The movement executor validates every edit and waits for server confirmation.
+ */
+export function planEndLanding(client,observation){
+  if(observation.dimension!=='minecraft:the_end'||!observation.self?.position)return null;
+  const p=floor(observation.self.position);
+  const read=q=>client.world.blockAt(q),support=read({...p,y:p.y-1});
+  if(!isFullBlock(support)||support.name==='bedrock')return null;
+  const ceiling=stone(read({...p,y:p.y+2}))||stone(read({...p,y:p.y+3}));
+  const targets=observation.entities.filter(e=>e.name==='end_crystal'||e.name==='ender_dragon');
+  if(!targets.length)return null;
+  // Once the crystals are gone the moving dragon is no longer a useful
+  // estimate of the mainland. Avoid steering back across the exit fountain.
+  if(!targets.some(e=>e.name==='end_crystal')&&support.name!=='obsidian'&&
+     !['cobblestone','cobbled_deepslate','dirt'].includes(support.name))return null;
+  if(support.name==='obsidian'&&observation.inventory?.['minecraft:ender_pearl']>1&&
+    planIslandPearl(client.state,read,client.entities.values()))
+    return step({skill:'escapePearl',args:{island:true}},'Land on a wide observed End stone patch and keep one pearl for an emergency.');
+  const weight=e=>e.name==='end_crystal'?4:1;
+  const total=targets.reduce((n,e)=>n+weight(e),0);
+  const center=axis=>targets.reduce((n,e)=>n+weight(e)*e.position[axis],0)/total;
+  const toward={x:center('x'),z:center('z'),y:p.y+12};
+  const directions=[[1,0],[-1,0],[0,1],[0,-1]]
+    .map(([x,z])=>({x,z,advance:x*(toward.x-p.x)+z*(toward.z-p.z)}))
+    .filter(d=>d.advance>0).sort((a,b)=>b.advance-a.advance);
+  const canDig=routeCanDig(client);
+  const terrain=(b,q)=>stone(b)&&canDig(b,q);
+  const ascend=()=>{
+    const plan=planSafeAscent({position:p,toward,getBlock:read,canDig:terrain,maxDetour:2});
+    return plan?step(plan.action,'Climb toward open ground through verified End stone.'):null;
+  };
+  const wall=directions.some(d=>d.advance>=8&&[0,1].some(dy=>stone(read({x:p.x+d.x,y:p.y+dy,z:p.z+d.z}))));
+  if(ceiling||wall)return ascend();
+  if(stone(support))return null;
+  const stock=bridgeMaterials(client.registry,client.inventory.items(),{
+    blockAtState:id=>client.world.Block.fromStateId(id,0),reserve:client.options?.bridgeReserve??0,
+    dimension:observation.dimension
+  }).reduce((n,b)=>n+b.count,0);
+  for(const d of directions){
+    const at=(n,dy=0)=>({x:p.x+n*d.x,y:p.y+dy,z:p.z+n*d.z});
+    let gap=0,landing=0;
+    for(let n=1;n<=48;n++){
+      const b=read(at(n,-1)),body=read(at(n)),head=read(at(n,1));
+      if(stone(b)||stone(body)||stone(head)){landing=n;break;}
+      if(!isAir(body)||!isAir(head))break;
+      if(isAir(b)){
+        if(++gap>stock||!editDecision(client,'place',at(n,-1)).allowed)break;
+      }else if(!isFullBlock(b))break;
+    }
+    if(!landing)continue;
+    if(landing===1&&(stone(read(at(1)))||stone(read(at(1,1))))){
+      const climb=ascend();
+      if(climb)return climb;
+      continue;
+    }
+    const limit=stone(read(at(landing)))||stone(read(at(landing,1)))?landing-1:landing;
+    if(limit<1)continue;
+    const q=at(Math.min(4,limit));
+    return step({skill:'navigate',args:{...q,range:0,bridge:gap>0,excavate:false,maxDrop:1,sprintJump:false}},
+      'Cross toward the observed island in short, server-confirmed spans.');
+  }
+  return null;
+}

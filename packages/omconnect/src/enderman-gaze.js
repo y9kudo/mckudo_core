@@ -21,6 +21,8 @@ export function endermanGazeRisk(state,angles,entities,{margin=2}={}) {
 
 /** Keep yaw motion while pitching away from any observed Enderman eyes. */
 export function safeEndermanAngles(state,desired,entities) {
+  // A Map iterator cannot be revisited to test alternate pitch angles.
+  if(!Array.isArray(entities))entities=[...entities].filter(e=>e?.name==='enderman');
   if(!endermanGazeRisk(state,desired,entities))return desired;
   const pitches=[desired.pitch+12,desired.pitch-12,desired.pitch+25,desired.pitch-25,45,-45,70,-70,85,-85]
     .map(p=>Math.max(-89,Math.min(89,p)));

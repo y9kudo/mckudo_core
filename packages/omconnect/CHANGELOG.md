@@ -1,5 +1,13 @@
 # OMConnect changelog
 
+## 1.0.0-Arthas-beta4 · Java routes and movement
+
+- Added explicit local ViaProxy routes and tested basic actions and crafting on 42 Java releases from 1.16 to 26.4.1.
+- Updated recipe-book handling for older servers and catalog selection for newer translated connections.
+- Added bounded adaptive path search and a disposable preview of the next walking segment.
+- Corrected tool speed for minimum-tier ore and obsidian records. Skip previously occupied furnaces.
+- Added End landing and cloud escape checks, better water recovery and support for compact portal corners.
+
 ## 1.0.0-Arthas-beta3 · Ground movement and mining recovery
 
 - Prefer wider routes away from exposed edges and nearby hazards. Keep existing learned route costs.

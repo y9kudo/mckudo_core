@@ -1,6 +1,73 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fillEndFrame,ignitePortal,enterPortal} from '../src/portals.js';
+import {planRoute,isAir} from '../src/navigation.js';
+import {walkingCell} from '../src/ground-height.js';
+
+test('arrival on a soul sand shore allows walking without treating slabs or an unobserved face as ground',()=>{
+  const start={x:0,y:54,z:0},goal={x:1,y:54,z:0};
+  const clear={name:'air',boundingBox:'empty',shapes:[]};
+  const portal={...clear,name:'nether_portal',diggable:false};
+  const sand={name:'soul_sand',boundingBox:'block',shapes:[[0,0,0,1,.875,1]]};
+  const obsidian={name:'obsidian',boundingBox:'block',shapes:[[0,0,0,1,1,1]]};
+  const route=ground=>planRoute({start,goal,range:0,maxDistance:3,maxNodes:40,getBlock:p=>
+    p.y===53?p.x===0?obsidian:ground:p.x===0&&p.z===0&&p.y>=54&&p.y<=56?portal:clear});
+  assert.equal(route(sand).status,'planned');
+  const actual={x:1.5,y:53.875,z:.5};
+  assert.deepEqual(walkingCell(actual,()=>sand),goal);
+  assert.equal(walkingCell(actual,()=>null).y,53);
+  assert.equal(walkingCell({...actual,y:53.5},()=>sand).y,53);
+  assert.equal(walkingCell(actual,()=>({...sand,name:'stone'})).y,53);
+  assert.notEqual(route({...sand,name:'oak_slab'}).status,'planned');
+  assert.notEqual(route({...sand,shapes:[]}).status,'planned');
+  assert.notEqual(route(null).status,'planned');
+});
+
+test('a player already in a Nether portal can step out but general navigation cannot enter it',()=>{
+  const portal={name:'nether_portal',boundingBox:'empty',shapes:[],diggable:false};
+  const stone={name:'obsidian',boundingBox:'block',shapes:[[0,0,0,1,1,1]]};
+  const clear={name:'air',boundingBox:'empty',shapes:[]};
+  const start={x:0,y:64,z:0},goal={x:1,y:64,z:0};
+  const read=p=>p.y===63?stone:p.x===0&&p.z===0&&p.y>=64&&p.y<67?portal:clear;
+  const route=(a,b,getBlock=read)=>planRoute({start:a,goal:b,range:0,getBlock,maxNodes:100,maxDistance:3});
+  assert.equal(isAir(portal),false);
+  assert.equal(route(start,goal).status,'planned');
+  assert.notEqual(route(goal,start).status,'planned');
+  assert.notEqual(route(start,goal,p=>p.y===63?null:read(p)).status,'planned');
+  assert.notEqual(route(start,goal,p=>p.y===65&&p.x===0?stone:read(p)).status,'planned');
+  assert.notEqual(route(start,goal,p=>read(p)===portal?{...portal,name:'end_portal'}:read(p)).status,'planned');
+});
+
+function raisedPortal(){
+  const stone={name:'stone',boundingBox:'block'},air={name:'air',boundingBox:'empty',shapes:[]};
+  const c={state:{position:{x:.5,y:64,z:.5},dimension:'minecraft:overworld',status:'ready',onGround:true,health:20},
+    world:{blockAt(p){
+      if(p.x===0&&p.z===1&&p.y>=65&&p.y<=67)return {name:'nether_portal'};
+      if(p.x===0&&p.z===1&&p.y===64)return {...stone,name:'obsidian'};
+      if(p.x===0&&p.z===0)return p.y===63?stone:air;
+      return null;
+    }},lookAt(){},stopMovement(){}};
+  return c;
+}
+test('a raised Nether entrance chooses the lowest portal voxel, jumps once and waits for the new dimension',async()=>{
+  const c=raisedPortal(),controls=[];
+  Object.defineProperty(c,'control',{set(value){controls.push(value);if(value.jump)c.state.dimension='minecraft:the_nether';}});
+  const runtime={run:async()=>{}},args={x:0,y:67,z:1,dimension:'minecraft:the_nether'};
+  const r=await enterPortal(c,args,new AbortController().signal,runtime);
+  assert.equal(controls.length,1);
+  assert.equal(controls[0].jump,true);
+  assert.ok(controls[0].z>0);
+  assert.equal(r.serverConfirmed,true);
+  assert.equal(c.dimensionRequested,null);
+});
+test('an overhang above the jump or an unloaded approach prevents portal entry',async()=>{
+  for(const ceiling of [{name:'stone',boundingBox:'block'},null]){
+    const c=raisedPortal(),read=c.world.blockAt;
+    c.world.blockAt=p=>p.x===0&&p.z===0&&p.y===67?ceiling:read(p);
+    await assert.rejects(enterPortal(c,{x:0,y:65,z:1,dimension:'minecraft:the_nether'},new AbortController().signal,{run:async()=>{}}),/support|passage|approach/i);
+    assert.equal(c.control,undefined);
+  }
+});
 
 test('End frame insertion waits for a server block update, not just the click',async()=>{
   let eye=false,waited=false;const packets=[];

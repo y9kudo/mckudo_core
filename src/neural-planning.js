@@ -1,3 +1,4 @@
+import {learnOutcome,replayDistance} from './learning/outcome-replay.js';
 import {isTransientFailure} from './transient-failure.js';
 import { jsonCopy } from './config.js';
 import {episodeHash,episodeNamespaceHash} from './learning/episode-provenance.js';
@@ -34,7 +35,7 @@ function encode(observation, action) {
 export function createNeuralPlanner({ worldId, memory, learningRate = .025, clock = Date.now, mode = 'train' } = {}) {
   if (typeof worldId !== 'string' || !worldId.trim() || worldId.length > 128 || !Number.isFinite(learningRate) || learningRate <= 0 || learningRate > .1) throw new Error("The planner needs worldId and learningRate (0,.1].");
   if(!['train','evaluate'].includes(mode))throw new Error('Neural planner mode must be train or evaluate.');
-  let seed = 317, samples = 0, updates = 0, cursor = 0, loss = 0;
+  let seed = 317, samples = 0, updates = 0, loss = 0;
   const random = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
   let w = Array.from({ length: HIDDEN }, () => Array.from({ length: INPUTS }, () => (random() - .5) * .3));
   let b = Array(HIDDEN).fill(0), v = Array.from({ length: HIDDEN }, () => (random() - .5) * .3), bias = -1;
@@ -65,7 +66,7 @@ export function createNeuralPlanner({ worldId, memory, learningRate = .025, cloc
     setMode(next){if(!['train','evaluate'].includes(next))throw new Error('Neural planner mode must be train or evaluate.');mode=next;},
     assess(observation, action) {
       const x=encode(observation,action),key=x.join(',');
-      if(!predictions.has(key)){let nearest=1;for(const sample of replay.slice(-64))nearest=Math.min(nearest,Math.sqrt(sample.x.reduce((s,v,i)=>s+(v-x[i])**2,0)/INPUTS));predictions.set(key,{probability:forward(x).p,uncertainty:Math.max(16/(16+samples),clamp(nearest*3))});if(predictions.size>256)predictions.delete(predictions.keys().next().value);}
+      if(!predictions.has(key)){const nearest=replayDistance(replay,x);predictions.set(key,{probability:forward(x).p,uncertainty:Math.max(16/(16+samples),clamp(nearest*3))});if(predictions.size>256)predictions.delete(predictions.keys().next().value);}
       const {probability,uncertainty}=predictions.get(key),trained=samples>=8&&uncertainty<.75;
       return {failureProbability:probability,trained,uncertainty,cost:trained?probability*16:0};
     },
@@ -78,8 +79,8 @@ export function createNeuralPlanner({ worldId, memory, learningRate = .025, cloc
       if (after?.self?.health != null && !Number.isFinite(after.self.health)) throw new Error("Uncorrect observation.");
       const y = Number(outcome === 'failure' || after?.self?.health != null && after.self.health < (before.self?.health ?? 20));
       if(hash){episodeHashes.add(hash);namespaceHashes.add(episodeNamespaceHash(episodeId));if(namespaceHashes.size>64){namespaceHashes.delete(namespaceHashes.values().next().value);namespaceCoverageComplete=false;provenanceComplete=false;}if(episodeHashes.size>2048){episodeHashes.delete(episodeHashes.values().next().value);if(!namespaceCoverageComplete)provenanceComplete=false;}}else provenanceComplete=false;
-      const sample = { x, y }; replay.push(sample); if (replay.length > 256) replay.shift(); samples++;
-      train(sample); for (let i = 0; i < Math.min(12, replay.length); i++) train(replay[cursor++ % replay.length]);
+      const sample = { x, y }; samples++;
+      learnOutcome(replay,sample,samples,256,12,train);
       journal.push({ at: clock(), skill: action.skill, item: action.args.item || action.args.block || '', outcome, damage: outcome !== 'failure' && y === 1, detail: String(detail).slice(0, 200) }); if (journal.length > 32) journal.shift(); return true;
     },
     snapshot: () => ({ kind: 'local-neural-planner', architecture: '24-24-1', mode,samples, updates, loss,provenanceComplete,trackedEpisodes:episodeHashes.size,trainingNamespaces:namespaceHashes.size,journal: structuredClone(journal) }),
