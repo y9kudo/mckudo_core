@@ -13,6 +13,24 @@ const config = (overrides = {}) => ({ schemaVersion: 1, name: 'Test', worldId: '
 const adapter = (overrides = {}) => ({ describe: () => ({ protocolVersion: 1, kind: 'test', loader: 'vanilla', minecraftVersion: 'test', skills: ['work'] }), observe: async () => ({ self: { health: 20, food: 20, position: { x: 0, z: 0 } } }), execute: async () => ({ ok: true }), ...overrides });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
+test('canceling the selected action by id avoids recording a change of orders as failure',async()=>{
+  const started=deferred();
+  const core=createCore({config:config(),adapter:adapter({execute:(_, {signal})=>new Promise((resolve,reject)=>{
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+    started.resolve();
+  })})});
+  const running=core.tick();
+  await started.promise;
+  try{
+    assert.equal(core.cancelAction('another'),false);
+    assert.equal(core.cancelAction('work'),true);
+    const state=await running;
+    assert.equal(state.paused,false);
+    assert.equal(state.lastResult.outcome,'cancelled');
+    assert.equal(core.cancelAction('work'),false);
+  }finally{await core.stop();}
+});
+
 test('public API runs a complete JSON plan and preserves author', async () => {
   const core = createCore({ config: sample, adapter: createSimulator() });
   for (let n = 0; n < 7; n++) await core.tick();

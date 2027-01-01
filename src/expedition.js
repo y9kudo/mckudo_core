@@ -142,7 +142,7 @@ function strongholdSearch(client){
   };
 }
 
-export function createEndExpedition({client,worldId,advisor,manageSpoil=false,coolLava=false,recoverSmelting=false,recoverDrops=false,portalSurvey=false,villageSupplies=portalSurvey,deathMemory,scenario=portalSurvey?activePortalExpeditionScenario():endExpeditionScenario(),config={},cognitionMemory,neuralMemory,checkpoint,clock=Date.now}={}){
+export function createEndExpedition({client,worldId,advisor,companion,manageSpoil=false,coolLava=false,recoverSmelting=false,recoverDrops=false,portalSurvey=false,villageSupplies=portalSurvey,deathMemory,scenario=portalSurvey?activePortalExpeditionScenario():endExpeditionScenario(),config={},cognitionMemory,neuralMemory,checkpoint,clock=Date.now}={}){
   if(!client?.registry)throw new Error("Expedition needs a client OMConnect.");
   if(typeof manageSpoil!=='boolean')throw new TypeError('manageSpoil must be boolean.');
   if(typeof recoverSmelting!=='boolean')throw new TypeError('recoverSmelting must be boolean.');
@@ -163,7 +163,7 @@ export function createEndExpedition({client,worldId,advisor,manageSpoil=false,co
   const spoil=manageSpoil?createMiningSpoilReactor({client,clock,targets:reserves,survey:portalSurvey}):null;
   const catalog=catalogFromMinecraftData(client.registry,{recipeBook:client.recipeBook}),failures=new Map(),dragonCombat=createDragonPolicy({client,preferRange:true});
   const explorer=createExplorationPlanner({world:client.world,onReady:()=>client.emit('planningReady')});
-  let brain;
+  let brain,stageTargets={};
   const roundTrip=scenario.steps.at(-2)?.type==='dragon' && scenario.steps.at(-1)?.type==='travel' && scenario.steps.at(-1).dimension==='minecraft:overworld';
   const objective=roundTrip?'exit-end':scenario.steps.some(s=>s.type==='dragon')?'defeat-dragon':scenario.steps.at(-1).type==='netherResources'?'visit-nether':'enter-end';
   const journal=createCampaignJournal({clock,objective});
@@ -213,6 +213,7 @@ export function createEndExpedition({client,worldId,advisor,manageSpoil=false,co
   // deliberate detours for scarce items until packing for the journey.
   const mining=new Set(['stone-tools','early-shield','iron-equipment','travel-armor','nether-equipment']);
   const updateStockLimits=(id,dimension=client.state?.dimension)=>{
+    if(companion)stageTargets=scenario.steps.find(s=>s.id===id)?.targets??{};
     if(!portalSurvey||!manageSpoil)return;
     const stage=scenario.steps.find(s=>s.id===id);
     // Do not walk back into a crater for loose mining debris while
@@ -225,6 +226,7 @@ export function createEndExpedition({client,worldId,advisor,manageSpoil=false,co
   };
   updateStockLimits(controller.snapshot().current);
   controller.reactor.react=o=>{
+    if(brain?.companion?.active())return {action:null,reason:'The player has paused the expedition for co-op.'};
     const decision=react(o), stage=controller.snapshot();
     if(recoverSmelting&&decision.action?.skill==='smelt')decision.action.args.trackBatch=true;
     updateStockLimits(stage.current,o.dimension);
@@ -235,7 +237,8 @@ export function createEndExpedition({client,worldId,advisor,manageSpoil=false,co
     const failed=failures.get(failureKey(o.dimension,decision.action));
     return failed&&failed.until>clock()?{action:null,reason:"Pause after a mistake: "+failed.reason}:decision;
   };
-  brain=createMinecraftBrain({client,worldId,advisor,computation:{planner:explorer},config:{actionTimeoutMs:60000,...config},survival:false,storage:false,night:{},loot:{radius:8,stockLimits},cognition:{memory:cognitionMemory},neural:{memory:neuralMemory},
+  brain=createMinecraftBrain({client,worldId,advisor,clock,
+    companion:companion?{...companion,getTargets:()=>stageTargets}:false,computation:{planner:explorer},config:{actionTimeoutMs:60000,...config},survival:false,storage:false,night:{},loot:{radius:8,stockLimits},cognition:{memory:cognitionMemory},neural:{memory:neuralMemory},
     defense:{attackPlayers:false},hunting:{foodReserve:villageSupplies?16:6,projectileReserve:villageSupplies&&portalSurvey&&scenario.steps.some(s=>s.type==='dragon')?crystalReserve:0,radius:villageSupplies?24:16,targets:villageSupplies&&!portalSurvey?{feather:24}:{},prepareWool:true},reactors:[createEndSafetyReactor({client}),...(camp?[camp]:[]),...(spoil?[spoil]:[]),...(recovery?[recovery]:[]),...batches,controller.reactor],
     adapterOptions:{trackedBlocks:['#logs','#ores','#workstations','#crops','#beds','stone','cobblestone','deepslate','cobbled_deepslate','blackstone','obsidian','gravel','end_portal','end_portal_frame',...NETHER_TRACKED_BLOCKS].filter(n=>n.startsWith('#')||client.registry.blocksByName[n])}});
   camp?.attach(brain);
@@ -259,5 +262,5 @@ export function createEndExpedition({client,worldId,advisor,manageSpoil=false,co
     else if(e.outcome==='success')failures.delete(key);
     if(failures.size>256)failures.delete(failures.keys().next().value);current=null;
   });
-  return {brain,controller,deathMemory:()=>recovery?.snapshot()??null,snapshot:()=>({scenario:controller.snapshot(),progress:journal.observe({scenario:controller.snapshot(),self:client.state,inventory:client.inventory.snapshot(),endgame:client.endgame}),dragon:dragonCombat.snapshot(),failures:structuredClone([...failures.values()])})};
+  return {brain,controller,companion:brain.companion,deathMemory:()=>recovery?.snapshot()??null,snapshot:()=>({...(brain.companion?{companion:brain.companion.snapshot()}:{}),scenario:controller.snapshot(),progress:journal.observe({scenario:controller.snapshot(),self:client.state,inventory:client.inventory.snapshot(),endgame:client.endgame}),dragon:dragonCombat.snapshot(),failures:structuredClone([...failures.values()])})};
 }

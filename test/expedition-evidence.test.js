@@ -48,6 +48,9 @@ test('release evidence rejects assisted, partial, unevidenced and non-survival c
     ['ownDragonVictory', r => r.endgame.dragonDeath.ownDamageConfirmed = false],
     ['allStagesObserved', r => r.expedition.scenario.completed = ['dragon']],
     ['noRecordedAssistance', r => r.externalInterventions.push({type: 'give'})],
+    ['noRecordedAssistance', r => r.expedition.companion={mode:'solo',used:true}],
+    ['noRecordedAssistance', r => r.coopUsed=true],
+    ['noRecordedAssistance', r => r.expedition.companion={mode:'follow',received:{'minecraft:bread':2}}],
     ['noUnexplainedTeleport', r => r.largeUnexplainedCorrections.push({distance: 99})],
     ['durableEvidence', r => r.journalError = 'disk full']
   ]) {

@@ -18,6 +18,8 @@ import { prepareBed, sleep } from './rest.js';
 import { ignitePortal, fillEndFrame, throwEye, enterPortal } from './portals.js';
 import { pillar, descendPillar } from './pillar.js';
 import { executeCollect } from './collection.js';
+import { prepareHandoff } from './handoff.js';
+import { executeFollowPlayer } from './follow-player.js';
 import {assertEdit, editDecision, rememberPlacement} from './protection.js';
 import { executeSwim } from './swimming.js';
 import { clickMenu } from './menus.js';
@@ -38,7 +40,7 @@ import {planRetreatExcavation,coveredRetreatGoals} from './retreat.js';
 import {walkingCell,stairRise} from './ground-height.js';
 import {traceVisibility,visiblePlacementCell} from './visibility.js';
 export { miningTime, chooseMiningTool } from './equipment.js';
-export const OM_SKILLS = Object.freeze(['barter', 'tradeVillager', 'creativeTake', 'creativeFly', 'potFlower', 'bridgeTo', 'climbLadder', 'fly', 'inspectStorage', 'takeStorage', 'depositStorage', 'labelStorage', 'swim', 'menuClick', 'mount', 'dismount', 'look', 'lookAtPlayer', 'lootChest', 'select', 'equipArmor', 'prepareBed', 'sleep', 'goto', 'navigate', 'pillar', 'descendPillar', 'evade', 'dig', 'gather', 'collect', 'place', 'craft', 'smith', 'ensureStation', 'smelt', 'attack', 'attackDragon', 'combat', 'guard', 'fillWaterBucket', 'coolLava', 'waterGuard', 'waterClutch', 'escapePearl', 'shoot', 'drop', 'eat', 'wait', 'ignitePortal', 'fillEndFrame', 'throwEye', 'enterPortal']);
+export const OM_SKILLS = Object.freeze(['barter', 'tradeVillager', 'creativeTake', 'creativeFly', 'potFlower', 'bridgeTo', 'climbLadder', 'fly', 'inspectStorage', 'takeStorage', 'depositStorage', 'labelStorage', 'swim', 'menuClick', 'mount', 'dismount', 'look', 'lookAtPlayer', 'followPlayer', 'lootChest', 'select', 'equipArmor', 'prepareBed', 'sleep', 'goto', 'navigate', 'pillar', 'descendPillar', 'evade', 'dig', 'gather', 'collect', 'place', 'craft', 'smith', 'ensureStation', 'smelt', 'attack', 'attackDragon', 'combat', 'guard', 'fillWaterBucket', 'coolLava', 'waterGuard', 'waterClutch', 'escapePearl', 'shoot', 'drop', 'eat', 'wait', 'ignitePortal', 'fillEndFrame', 'throwEye', 'enterPortal']);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const floor = p => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) });
@@ -368,6 +370,7 @@ export async function runAction(c, action, signal) {
   if (skill === 'smelt') return smelt(c, args, signal, { run: runAction, approach });
   if (skill === 'prepareBed') return prepareBed(c,args,signal,{run:runAction,approach});
   if (skill === 'sleep') return sleep(c,args,signal,{run:runAction,approach});
+  if (skill === 'followPlayer') return executeFollowPlayer(c,args,signal);
   if (skill === 'lookAtPlayer') {
     const durationMs = args.durationMs ?? 1000;
     if (typeof args.username !== 'string' || !/^[A-Za-z0-9_]{1,16}$/.test(args.username) || !Number.isInteger(durationMs) || durationMs < 50 || durationMs > 30000) throw new Error("lookAtPlayer: username and durationMs 50–30000.");
@@ -387,6 +390,9 @@ export async function runAction(c, action, signal) {
     const count = args.count ?? 1;
     if (!Number.isInteger(count) || count < 1 || count > 64 || c.inventory.count(name(args.item)) < count) throw new Error("drop: requires 1–64 available subject matter.");
     const initial = c.inventory.count(name(args.item));
+    const directed = args.recipient !== undefined;
+    if(directed && (args.spoilSlot!==undefined || !Number.isSafeInteger(args.keep) || args.keep<0 || initial-count<args.keep))
+      throw new Error('A handoff must preserve the supply reserve.');
     if(args.spoilSlot!==undefined){
       const item=c.inventory.items().find(i=>i.slot===args.spoilSlot&&i.name===name(args.item));
       if(!item||item.slot!==args.spoilSlot||item.slot<9||item.slot>44||item.count!==count||
@@ -420,7 +426,9 @@ export async function runAction(c, action, signal) {
       return {ok:true,serverConfirmed:true,lost:count};
     }
     for (let i = 0; i < count; i++) {
-      await select(c, args.item, signal); const before = c.inventory.count(name(args.item));
+      if(directed)await prepareHandoff(c,args,name(args.item),signal,select);
+      else await select(c, args.item, signal);
+      const before = c.inventory.count(name(args.item));
       c.write('block_dig', { status: 4, location: { x: 0, y: 0, z: 0 }, face: 0, sequence: ++c.sequence });
       // Vanilla may assume the client already applied a drop. An empty outside click
       // with a mismatching state requests a full authoritative inventory without moving items.

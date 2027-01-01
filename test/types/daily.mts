@@ -44,6 +44,14 @@ planRoute({start:{x:0,y:1,z:0},goal:{x:1,y:1,z:1},getBlock:()=>null,occupied:()=
 const members=[client,createOMConnect({username:'Liam'})];
 teamSupplyTargets(client,members);void shareTeamSupplies({clients:members,maxTransfers:12});
 import {assessFall,createEndExpedition,endExpeditionScenario} from '../../overmindmc.js';
+import {createPlayerCompanion, type CompanionOptions, type CompanionMode} from '../../overmindmc.js';
+const teammate:CompanionOptions={player:'Alex',start:'solo'};
+const coOp=createEndExpedition({client,worldId:'pair',companion:teammate});
+const activeMode:CompanionMode|undefined=coOp.companion?.snapshot().mode;
+coOp.brain.companion?.setMode('stay');
+coOp.snapshot().companion?.given['minecraft:bread'];
+createPlayerCompanion({client,...teammate}).attach()();
+createMinecraftBrain({client,worldId:'coop',companion:{player:'Alex',start:'follow'}}).companion?.active();
 import {planRoute as nativeRoute} from '../../omconnect/index.js';
 assessFall({height:5,health:20,landing:null});
 nativeRoute({start:{x:0,y:0,z:0},goal:{x:1,y:0,z:0},getBlock:()=>null,fallPolicy:{minHealthAfter:6}});

@@ -46,6 +46,7 @@ export declare class OvermindCore {
   retryGoal(goalId: string): this;
   tick(): Promise<Snapshot>;
   start(): this;
+  cancelAction(ruleId:string): boolean;
   pause(): Promise<Snapshot>;
   resume(): this;
   stop(): Promise<void>;
@@ -254,12 +255,50 @@ export interface DeathMemory {
   crossDimension?: boolean; outsideAt?: number;
   pending?: Omit<DeathMemory, 'pending'>;
 }
-export declare function createEndExpedition(options:{advisor?:GameAdvisor;manageSpoil?:boolean;coolLava?:boolean;recoverSmelting?:boolean;recoverDrops?:boolean;portalSurvey?:boolean;villageSupplies?:boolean;deathMemory?:DeathMemory|null;client:import('./omconnect/index.js').OMConnect;worldId:string;scenario?:Scenario;config?:Partial<Omit<AgentConfig,'worldId'>>;cognitionMemory?:unknown;neuralMemory?:unknown;checkpoint?:ScenarioMemory;clock?:()=>number}):{brain:MinecraftBrain;controller:ScenarioController;deathMemory():DeathMemory|null;snapshot():{scenario:ScenarioState;progress:CampaignProgress;dragon:ReturnType<DragonPolicy['snapshot']>;failures:{action:Action;attempts:number;until:number;reason:string}[]}};
+export declare function createEndExpedition(options:{advisor?:GameAdvisor;companion?:false|CompanionOptions;manageSpoil?:boolean;coolLava?:boolean;recoverSmelting?:boolean;recoverDrops?:boolean;portalSurvey?:boolean;villageSupplies?:boolean;deathMemory?:DeathMemory|null;client:import('./omconnect/index.js').OMConnect;worldId:string;scenario?:Scenario;config?:Partial<Omit<AgentConfig,'worldId'>>;cognitionMemory?:unknown;neuralMemory?:unknown;checkpoint?:ScenarioMemory;clock?:()=>number}):{brain:MinecraftBrain;controller:ScenarioController;companion:PlayerCompanion|null;deathMemory():DeathMemory|null;snapshot():{companion?:CompanionSnapshot;scenario:ScenarioState;progress:CampaignProgress;dragon:ReturnType<DragonPolicy['snapshot']>;failures:{action:Action;attempts:number;until:number;reason:string}[]}};
 export interface StorageOptions { mode?:'all'|'team'; radius?: number; recheckMs?: number; maxStacks?: number; items?: string[]; clock?: () => number; }
 export interface NavigationRecoveryOptions {failuresRequired?:number;clock?:()=>number;}
 export declare function createNavigationRecoveryReactor(options:NavigationRecoveryOptions&{client:import('./omconnect/index.js').OMConnect}):StatefulReactor;
 export declare function createStorageReactor(options?: StorageOptions): Reactor;
+export type CompanionMode = 'solo' | 'follow' | 'stay';
+export interface CompanionOptions {
+  player: string;
+  uuid?: string;
+  start?: CompanionMode;
+  random?: () => number;
+}
+export interface CompanionSnapshot {
+  mode: CompanionMode;
+  used: boolean;
+  player: string;
+  uuid: string | null;
+  attached: boolean;
+  observed: boolean;
+  legs: number;
+  blocked: number;
+  request: {kind:'give'|'gather';item:string;count:number} | null;
+  meeting: Position | null;
+  given: Record<string,number>;
+  received: Record<string,number>;
+  quiet: boolean;
+  sent: number;
+  errors: number;
+}
+export interface PlayerCompanion {
+  reactor: Reactor;
+  active(): boolean;
+  setMode(mode:CompanionMode): void;
+  snapshot(): CompanionSnapshot;
+  attach(brain?:OvermindCore): () => void;
+  detach(): void;
+}
+export declare function createPlayerCompanion(options: CompanionOptions & {
+  client: import('./omconnect/index.js').OMConnect;
+  clock?: () => number;
+  getTargets?: () => Record<string,number>;
+}): PlayerCompanion;
 export interface MinecraftBrainOptions extends Omit<CoreOptions, 'config' | 'adapter'> {
+  companion?: false | CompanionOptions & {getTargets?: () => Record<string,number>};
   advisor?:GameAdvisor;
   recovery?:false|NavigationRecoveryOptions;
   actionEvidence?:ActionEvidenceMemory;
@@ -299,7 +338,7 @@ export interface LootOptions { peer?:import("./omconnect/index.js").OMPeer; radi
 export interface SurvivalSnapshot { deferred?:{item:string;reason:string}[]; status:string; stage:string|null; reason:string; targets:Record<string,number>; completed:string[]; knownResources:number; remaining?:Record<string,number>; lastFailure:unknown; plan?:{item:string;required:number;missing:number;parent:string|null;recipeId?:string;ingredients?:{item:string;count:number}[];alternatives?:{recipeId:string;cost:number}[]}[]; }
 export interface StatefulReactor extends Reactor { recordResult(result:{outcome:string;detail?:string;failure?:import('./omconnect/index.js').ActionFailure},action?:Action):void; attach(core:OvermindCore):()=>void; }
 export interface SurvivalReactor extends StatefulReactor { snapshot():SurvivalSnapshot; }
-export interface MinecraftBrain extends OvermindCore {advisor:GameAdvisor|null;eyes:EyeSensor|null;perception:PerceptionTracker|null;combatPolicy:ReturnType<typeof createCombatReactor>; actionEvidence:ActionEvidenceMemory; computation:ExplorationPlanner|null; spatial:SpatialMemory|null; atlas:WorldAtlas|null;navigationContext:NavigationContextReader|null;cognition:NeuralPlanner|null; neural?:NeuralNavigator; survival:SurvivalReactor|null; loot:StatefulReactor|null; }
+export interface MinecraftBrain extends OvermindCore {companion:PlayerCompanion|null;advisor:GameAdvisor|null;eyes:EyeSensor|null;perception:PerceptionTracker|null;combatPolicy:ReturnType<typeof createCombatReactor>; actionEvidence:ActionEvidenceMemory; computation:ExplorationPlanner|null; spatial:SpatialMemory|null; atlas:WorldAtlas|null;navigationContext:NavigationContextReader|null;cognition:NeuralPlanner|null; neural?:NeuralNavigator; survival:SurvivalReactor|null; loot:StatefulReactor|null; }
 export declare function createSurvivalReactor(options:SurvivalOptions):SurvivalReactor;
 export interface ActionEvidenceQuery {agentId:string;dimension:string;action:Action;}
 export interface ActionEvidenceRecord extends Omit<ActionEvidenceQuery,'action'> {key:string;skill:string;code:import('./omconnect/index.js').ActionFailureCode;facts:Record<string,string|number|boolean|null>;mode:'condition'|'timer';attempts:number;at:number;until:number|null;}

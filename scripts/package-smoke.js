@@ -32,6 +32,7 @@ try {
     import {OMVECTORIZE as coreVector, OMVectorize} from 'overmindmc/vectorize';
     import {OMVECTORIZE as clientVector} from 'omconnect/vectorize';
     import {createMachineGraph,planMachineResources,createCampaignJournal} from 'overmindmc';
+    import {createPlayerCompanion} from 'overmindmc';
     import {createNavigationSession,RegionalRouteGraph,IncrementalRegionPlanner,createNavigationRecovery} from 'overmindmc';
     import {createWorldAtlas,createNeuralNavigator,planFrontierExploration} from 'overmindmc';
     import {createConstructionProject,runConstructionBatch,createTeamStorageAllocator,createSwarmCoordinator,attachSwarmAgent,createCognitiveEngine,createCognitivePlanner,repairPlan,buildPlannerContext,evaluateCognitiveCheckpoint} from 'overmindmc';
@@ -66,6 +67,12 @@ try {
     assert.equal(planMachineResources({graph,targets:[{id:'example:plate'}]}).status,'blocked');
     assert.equal(createCampaignJournal().snapshot().objective,'enter-end');
     const client = createOMConnect({username:'Atlas'});
+    const partner=createPlayerCompanion({client,player:'Alex'});
+    assert.equal(partner.snapshot().mode,'solo');
+    const detachPartner=partner.attach();
+    partner.setMode('follow');
+    assert.equal(partner.snapshot().used,true);
+    detachPartner();
     assert.equal(client.dataLoaded, false);
     assert.ok(catalogFromMinecraftData(client.registry).blocks().length > 1000);
     assert.equal(typeof createOMAdapter, 'function'); assert.equal(typeof createSimulator, 'function');

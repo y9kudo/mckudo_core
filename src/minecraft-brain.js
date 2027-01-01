@@ -1,5 +1,6 @@
 import { createCore } from './core.js';
 import { createCombatReactor } from './combat.js';
+import { createPlayerCompanion } from './player-companion.js';
 import { createOMAdapter } from '../adapters/omconnect.js';
 import {catalogFromMinecraftData} from './catalog.js';
 import {createBlockTaxonomy} from './taxonomy.js';
@@ -36,10 +37,11 @@ export function createStorageReactor({ radius = 16, recheckMs = 60000, maxStacks
 }
 
 /** Ready-to-use policy profile, still an ordinary extensible OvermindCore instance. */
-export function createMinecraftBrain({ client, worldId, advisor, actionEvidence = createActionEvidenceMemory({worldId}), config = {}, defense = {}, storage = {}, survival = {}, loot = {}, needs = {}, night = {}, hunting = {}, recovery = {}, equipment = true, neural = {}, cognition = {}, spatial = {}, worldIntelligence = {}, computation = {}, reactors = [], adapterOptions = {}, ...options } = {}) {
+export function createMinecraftBrain({ client, worldId, advisor, companion, actionEvidence = createActionEvidenceMemory({worldId}), config = {}, defense = {}, storage = {}, survival = {}, loot = {}, needs = {}, night = {}, hunting = {}, recovery = {}, equipment = true, neural = {}, cognition = {}, spatial = {}, worldIntelligence = {}, computation = {}, reactors = [], adapterOptions = {}, ...options } = {}) {
   if (!client || typeof worldId !== 'string' || !worldId.trim()) throw new Error("Need a client OMConnect and permanent worldId.");
   if(advisor && ['prioritize','cancel','plan','snapshot'].some(k=>typeof advisor[k]!=='function'))throw new TypeError('Configure the advisor with createGameAdvisor().');
   if(actionEvidence.worldId!==worldId)throw new Error("Failure memory belongs to another world.");
+  const partner=companion?createPlayerCompanion({...companion,client,clock:options.clock??Date.now}):null;
   if (storage !== false && (!storage || typeof storage !== 'object' || Array.isArray(storage))) throw new Error("storage: parameters or false.");
   const thinking = cognition === false ? null : cognition.model || createNeuralPlanner({worldId,memory:cognition.memory});
   if (thinking && thinking.worldId !== worldId) throw new Error("The Planner belongs to another world.");
@@ -64,7 +66,21 @@ export function createMinecraftBrain({ client, worldId, advisor, actionEvidence 
   const recoveryReactor=recovery===false?null:createNavigationRecoveryReactor({client,...recovery});
   const needsReactor=needs===false?null:createNeedsReactor({client,...needs});
   const adapter = createOMAdapter(client, { verifyResults:true,...adapterOptions, catalog:adapterCatalog,taxonomy:adapterTaxonomy,trackedBlocks });
-  const combatReactor=createCombatReactor({ attackPlayers: true, retaliationHits: 2, retaliationWindowMs: 10000, pathRetreat:client.describe?.().skills?.includes('evade')??false, ...defense });
+  const combatReactor=createCombatReactor({ attackPlayers: true, retaliationHits: 2, retaliationWindowMs: 10000, pathRetreat:client.describe?.().skills?.includes('evade')??false, ...defense, ...(partner?{attackPlayers:false}:{}) });
+  const policies=[combatReactor,equipment?createEquipmentReactor():null,nightReactor,huntingReactor,recoveryReactor,
+    storage===false?null:createStorageReactor(storage),lootReactor,needsReactor,survivalReactor].filter(Boolean).concat(reactors);
+  // A lower priority is insufficient. Some reactors advance checkpoints or claim drops in react().
+  const duringCoop=reactor=>{
+    if(['overmind:combat','overmind:equipment','overmind:end-safety'].includes(reactor.id))return reactor;
+    return {...reactor,react(o){
+      if(!partner.active())return reactor.react(o);
+      if(reactor===needsReactor){
+        const needs=reactor.react(o);
+        if(['eat','craft'].includes(needs.action?.skill))return needs;
+      }
+      return {action:null,reason:'Paused while accompanying the player.'};
+    }};
+  };
   if (atlas) {
     const observe = adapter.observe;
     let lastFlush=0;
@@ -73,7 +89,7 @@ export function createMinecraftBrain({ client, worldId, advisor, actionEvidence 
   const brain = createCore({ ...options, learning,cognitive:options.cognitive===false?false:{...options.cognitive,assess:options.cognitive?.assess||(thinking?((observation,action)=>thinking.assess(observation,action)):undefined)},
     config: { schemaVersion: 4, name: client.options.username, tickIntervalMs: 100, actionTimeoutMs: 30000, ...config, worldId },
     adapter,
-    reactors: [combatReactor, ...(equipment?[createEquipmentReactor()]:[]), ...(nightReactor?[nightReactor]:[]),...(huntingReactor?[huntingReactor]:[]),...(recoveryReactor?[recoveryReactor]:[]), ...(storage === false ? [] : [createStorageReactor(storage)]), ...(lootReactor?[lootReactor]:[]),...(needsReactor?[needsReactor]:[]),...(survivalReactor?[survivalReactor]:[]), ...reactors]
+    reactors:partner?[...policies.map(duringCoop),partner.reactor]:policies
   });
   brain.eyes=adapter.eyes;
   combatReactor.attach(brain);
@@ -91,16 +107,19 @@ export function createMinecraftBrain({ client, worldId, advisor, actionEvidence 
   }
   let detachNeural,detachAtlas;
   const attach=()=>{
+    partner?.attach(brain);
     if(advisor)client.gameAdvisor=advisor;
     if(model&&!detachNeural){client.detachNeuralNavigation?.();detachNeural=attachNeuralNavigation(client,model,{contextReader});client.detachNeuralNavigation=detachNeural;}
     if(worldAtlas&&!detachAtlas)detachAtlas=attachWorldAtlas(client,worldAtlas);
     client.off('end',onEnd);client.once('end',onEnd);
   };
   const detach=()=>{
+    partner?.detach();
     if(advisor && client.gameAdvisor===advisor){advisor.cancel(client);delete client.gameAdvisor;}
     adapter.dispose();detachNeural?.();detachAtlas?.();detachNeural=detachAtlas=null;contextReader?.clear();client.off('end',onEnd);explorer?.invalidate();};
   const onEnd=()=>{detach();explorer?.close();};
   brain.advisor=advisor??null;
+  brain.companion=partner;
   attach();
   const start=brain.start.bind(brain),stop=brain.stop.bind(brain);
   brain.start=(...args)=>{attach();return start(...args);};

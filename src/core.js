@@ -310,6 +310,12 @@ export class OvermindCore extends EventEmitter {
     });
     void next(); return this;
   }
+  /** Cancel only the named action. A late request cannot cancel another policy's work. */
+  cancelAction(ruleId) {
+    if (this.#state.status!=='acting'||this.#state.decision?.id!==ruleId||!this.#abort||this.#abort.signal.aborted) return false;
+    this.#abort.abort(new Error('The current action was superseded.'));
+    return true;
+  }
   pause() {
     this.#paused = true; this.#abort?.abort(new Error("Stopped by user."));
     this.#state.status = this.#pending ? 'stopping' : 'paused'; this.#state.reason = "Pause requested."; this.#notify();

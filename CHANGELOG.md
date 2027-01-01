@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added [player co-op](docs/PLAYER-COOP.md) to the Minecraft brain and End expedition. Arthas can follow one player, wait, collect nearby materials, share surplus, accept supplies and resume the expedition.
+- Added English in-game dialogue with local phrasing, situation-specific warnings, requests and quiet mode.
+- Added live player tracking on clear ground, short walking routes around obstacles and directed item handoffs. The expedition report records co-op use even after a return to solo play.
+
 ## 1.0.0 · Arthas Stable
 
 **The full autonomous Survival campaign from an empty inventory remains incomplete.** Development runs reached the Nether, and separate prepared End encounters confirmed dragon kills.

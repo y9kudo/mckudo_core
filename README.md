@@ -8,6 +8,8 @@
 
 OvermindMC is an **Open Source SDK** for building Minecraft Java Edition agents with JavaScript or TypeScript. Give an agent a resource goal, a sequence of tasks or a conditional program. The kernel plans prerequisites, reads the connected world and asks its client to execute actions. You can build programs in the local web dashboard or write JavaScript using the same public API.
 
+**[Play alongside Arthas](docs/PLAYER-COOP.md)** on the main branch. Start an expedition with `--coop=Alex`, replacing Alex with your player name. Say `Arthas, follow me` in Minecraft chat, ask for supplies or offer a spare meal. Say `Arthas, solo` to resume the expedition. The English dialogue runs locally.
+
 **Arthas 1.0.0** improves travel over uneven ground, overnight shelter, supply planning and End combat. Agents can use first-person color and depth, route lookahead and experience replay. OpenAI and Claude planning are optional. The SDK runs locally without API keys. [Eyes and planning](docs/AGENT-EYES.md) · [Release notes](docs/releases/1.0.0.md) · [Changelog](CHANGELOG.md).
 
 > **Survival milestone.** Arthas started empty and killed the Ender Dragon in one persistent Java 1.21.1 Survival world. The server awarded Free the End. The development run used a naturally active End portal, skipped the Nether and included 23 client restarts for code changes. The continuous three-dimension campaign on a fixed build remains unverified. Stable refers to the SDK release. [Test details](docs/TEST-REPORT.md#empty-inventory-dragon-victory) · [Campaign criteria](docs/V1-READINESS.md).

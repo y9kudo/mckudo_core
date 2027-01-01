@@ -34,6 +34,7 @@ export {createGameAdvisor} from './src/planning/game-advisor.js';
 export {createLLMProvider,createLLMPlanner} from './src/planning/llm.js';
 export { defineMission } from './src/mission.js';
 export { runTrade } from './src/trade.js';
+export { createPlayerCompanion } from './src/player-companion.js';
 export {teamSupplyTargets,proposeTeamTransfer,shareTeamSupplies,distributeStorageSupplies} from './src/cooperation.js';
 export { createEquipmentReactor } from './src/equipment-policy.js';
 export { createNightReactor } from './src/rest-policy.js';

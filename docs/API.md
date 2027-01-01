@@ -8,6 +8,8 @@ Catalogue, Block classes, Prescriptions, routes, research, Reactor, Food and con
 
 ## One agent
 
+For a player companion, pass `companion: {player: 'Alex'}` to `createMinecraftBrain` or `createEndExpedition`. Read `brain.companion?.snapshot()` to inspect travel, handoffs and requests. The [co-op guide](PLAYER-COOP.md) covers setup, chat instructions and the standalone `createPlayerCompanion` controller.
+
 ~~~js
 const core = createCore({ config, adapter, memory, planning, reactors, preemptionMs: 100 });
 await core.tick();

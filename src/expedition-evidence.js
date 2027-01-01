@@ -49,7 +49,10 @@ export function assessExpeditionRelease(report, scenario) {
     ownDragonVictory: report.goalAchieved === true && report.final?.dimension === (returning ? 'minecraft:overworld' : 'minecraft:the_end') &&
       dragon?.confirmed === true && dragon?.ownDamageConfirmed === true,
     ...(returning ? {exitPortal:confirmedReturn(report.endgame) && report.final?.health > 0}:{}),
-    noRecordedAssistance: Array.isArray(report.externalInterventions) && report.externalInterventions.length === 0,
+    noRecordedAssistance: Array.isArray(report.externalInterventions) && report.externalInterventions.length === 0 &&
+      !report.coopUsed && !report.expedition?.companion?.used &&
+      !['follow','stay'].includes(report.expedition?.companion?.mode) &&
+      !Object.values(report.expedition?.companion?.received??{}).some(n=>n>0),
     noUnexplainedTeleport: Array.isArray(report.largeUnexplainedCorrections) && report.largeUnexplainedCorrections.length === 0,
     durableEvidence: !report.journalError && !report.memoryError && Boolean(report.eventsFile && report.memoryFile)
   };

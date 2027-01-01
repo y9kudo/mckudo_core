@@ -19,6 +19,10 @@ npm.cmd run expedition:full
 
 `examples/expedition.js` requires an empty inventory and equipment slots. It rejects Creative mode. Decisions and crafting dependencies live in the libraries. Press Ctrl+C to stop it. A new process starts a fresh attempt. Applications can implement longer-term recovery using the controller's `exportMemory()` and `checkpoint` option.
 
+### Play together
+
+Add `--coop=Alex` with your own player name to enable [co-op and English chat](PLAYER-COOP.md). Add `--follow` for an immediate start. Otherwise say `Arthas, follow me` in game. The solo controller resumes its current stage on `Arthas, solo`. Co-op keeps structure protection enabled in the local example and records joint play separately from unassisted runs.
+
 ### Optional respawns on a dedicated solo world
 
 By default a death ends the example. Add `--recover-drops` for up to five respawns on the same connection, or set a positive limit. Preview the options offline with this command.

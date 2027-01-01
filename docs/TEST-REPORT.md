@@ -1,5 +1,13 @@
 # OvermindMC test report
 
+## Player co-op
+
+On 1 January 2027 two independent OMConnect clients joined an isolated local Java 1.21.1 Survival server. One acted as the player and issued ordinary chat messages. Arthas followed, stayed behind on request, resumed moving, dug two blocks of dirt and stepped out of the hole to pass them over. The partner's inventory increased by two. The partner returned one block. Arthas observed his own pickup and inventory increase before replying. Both clients ended with one block and the expedition checkpoint remained unchanged.
+
+A separate three-client run covered a moving partner, six waypoints, an unrelated player's commands, a pause and the partner disconnecting. No command from the third client took control. During the flat-ground trial with live steering, distances at the six stops were 4.1, 4.0, 5.8, 3.7, 5.1 and 2.9 blocks. These measurements describe a local route. Terrain, server latency and visibility affect the following distance.
+
+Run the offline companion tests with `node --test test/arthas-companion.test.js test/arthas-coop-expedition.test.js test/arthas-dialogue.test.js packages/omconnect/test/follow-player.test.js packages/omconnect/test/handoff.test.js`.
+
 ## Empty-inventory dragon victory
 
 On 1 January 2027 a development build of Arthas killed the Ender Dragon in a fresh local Java 1.21.1 Survival world on Easy. One player started in the Overworld without items or armour. The agent chose its actions, gathered supplies, found the portal in loaded chunks, entered the End and retrieved its equipment after deaths. The server recorded one dragon kill and awarded Free the End. The last hit was a stone axe strike. The agent survived with 4.26 health.

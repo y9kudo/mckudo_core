@@ -22,6 +22,14 @@ test('the expedition dry run reports the two opt-in resource policies without co
   assert.equal(supplied.stages.at(-1),'defeat-dragon');
 });
 
+test('the co-op example accepts one explicit player and supports an immediate invitation',()=>{
+  assert.equal(check().companion,false);
+  assert.deepEqual(check('--coop=Alex').companion,{player:'Alex',start:'solo'});
+  assert.deepEqual(check('--coop=Alex','--follow').companion,{player:'Alex',start:'follow'});
+  for(const flags of [['--follow'],['--coop='],['--coop=bad name'],['--coop=Alex','--coop=Steve']])
+    assert.throws(()=>execFileSync(process.execPath,[example,'--check',...flags],{stdio:'pipe'}),/--coop/);
+});
+
 test('recovery in the example is opt-in and bounded before a server connection',()=>{
   const attempt=check('--active-portal','--local-world','--recover-drops');
   assert.equal(attempt.recoverDrops,true);
