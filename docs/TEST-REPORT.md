@@ -1,8 +1,25 @@
 # OvermindMC test report
 
+## Empty-inventory dragon victory
+
+On 1 January 2027 a development build of Arthas killed the Ender Dragon in a fresh local Java 1.21.1 Survival world on Easy. One player started in the Overworld without items or armour. The agent chose its actions, gathered supplies, found the portal in loaded chunks, entered the End and retrieved its equipment after deaths. The server recorded one dragon kill and awarded Free the End. The last hit was a stone axe strike. The agent survived with 4.26 health.
+
+The test used a [published seed with a naturally active portal](https://www.reddit.com/r/minecraftseeds/comments/1kd5cxs/). The server received the seed. The agent received neither the seed nor a waypoint to the stronghold. The playthrough used no item grants or teleports. The objective ended at the dragon kill.
+
+| Observation | Result |
+| --- | --- |
+| Time from the first client start to confirmed death | 4 h 05 min 02.485 s including interruptions |
+| Client actions and corresponding results | 7,898 each |
+| Server launches, player identities and client sessions | 1 launch, 1 identity, 24 sessions |
+| Deaths and respawns | 13 each |
+| Damage events attributed to the player against the dragon | 32 across sessions, including 21 direct hits |
+| Release assessment | Blocked pending one continuous run on a fixed build through all three dimensions |
+
+The server kept the same world throughout 23 development restarts. The route bypassed the Nether, blaze rods and crafting Eyes of Ender. Separate Nether trials do not fill that gap. The result establishes one development victory. Repeatability on arbitrary seeds, the unmodified release archive and the latest source snapshot remains unmeasured.
+
 ## Arthas Stable 1.0.0
 
-**No full autonomous Survival playthrough from an empty inventory to a confirmed Ender Dragon kill has occurred.** The following observations come from separate development runs on local Java 1.21.1 servers. The builds changed during development. These results do not represent a single playthrough of the release archive.
+At release, the full autonomous Survival campaign was incomplete. The following observations come from separate development runs on local Java 1.21.1 servers. The builds changed during development. These results do not represent a single playthrough of the release archive.
 
 | Trial | Observed result | Limits |
 | --- | --- | --- |

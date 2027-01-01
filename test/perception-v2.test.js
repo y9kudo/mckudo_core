@@ -30,6 +30,16 @@ test('semantic evidence supports overlapping classes and bounded coalescing with
   const snapshot=tracker.snapshot();snapshot.changes[0].type='bad';assert.notEqual(tracker.snapshot().changes[0].type,'bad');
 });
 
+test('incoming dragon fireballs remain in a crowded End observation and breath is classified as a hazard',()=>{
+  const position={x:0,y:64,z:0},options={position,limit:1,dimension:'minecraft:the_end'};
+  const ball={...entity('ball','dragon_fireball',38),velocity:{x:-1.1,y:-.2,z:0}};
+  const crowd=Array.from({length:200},(_,i)=>entity(i,'enderman',i/100));
+  assert.equal(selectPerceivedEntities([...crowd,ball],options).entities[0].id,'ball');
+  assert.deepEqual(semanticCategories('minecraft:dragon_fireball'),['projectile']);
+  assert.deepEqual(semanticCategories('area_effect_cloud'),['hazard']);
+  ball.velocity.x=1;
+  assert.notEqual(selectPerceivedEntities([...crowd,ball],options).entities[0].id,'ball');
+});
 test('bounded entity selection retains distant incoming projectiles and hostiles amid hundreds of nearby drops',()=>{
   const drops=Array.from({length:400},(_,i)=>entity(i,'item',.1+i/1000)),arrow={...entity('arrow','arrow',20),velocity:{x:-1,y:0,z:0}},zombie=entity('zombie','zombie',6);
   const selected=selectPerceivedEntities([...drops,arrow,zombie],{position:{x:0,y:64,z:0},limit:128,dimension:dim});
@@ -53,6 +63,17 @@ test('entity visibility has a hard ray budget, exact-pose cache and revision inv
   c.world.revision++;c.world.blockAt=p=>p.x>=1?block('stone'):block('air');
   const changed=sensor.read();assert.equal(changed.metrics.cacheHits,0);assert.equal(changed.entities[0].visible,false);assert.equal(changed.entities[0].visibilityReason,'blocked');
   c.world.revision++;c.world.blockAt=()=>null;const unknown=sensor.read().entities[0];assert.equal(unknown.visible,null);assert.equal(unknown.visibilityReason,'unloaded');
+});
+
+test('urgent observations retain current armour and never retain a removed piece',async()=>{
+  const {c}=fixture(),adapter=createOMAdapter(c,{trackedBlocks:[]});
+  c.inventory.slots[6]={name:'iron_chestplate',item:'minecraft:iron_chestplate',count:1};
+  const view=await adapter.observeThreats({signal});
+  assert.equal(view.equipment?.chest?.name,'iron_chestplate');
+  c.inventory.slots[6]=null;
+  assert.equal((await adapter.observeThreats({signal})).equipment.chest,null);
+  assert.equal(view.equipment.chest.name,'iron_chestplate');
+  adapter.dispose();await c.close();
 });
 
 test('urgent observations include fresh weapons/ammunition so equipped agents do not become falsely unarmed',async()=>{
@@ -92,6 +113,16 @@ test('irrelevant block edits reuse resource scans; tracked edits and nearby chun
   adapter.dispose();await c.close();
 });
 
+test('interrupt observations retain real ground contact while a healing action is in progress',async()=>{
+  const {c}=fixture(),adapter=createOMAdapter(c,{trackedBlocks:[]});
+  try{
+    for(const onGround of [true,false]){
+      c.state.onGround=onGround;
+      assert.equal((await adapter.observeThreats({signal})).self.onGround,onGround);
+    }
+  }finally{adapter.dispose();await c.close();}
+});
+
 test('visibility beyond sixteen blocks is available only through an observed clear corridor',async()=>{
   const {c}=fixture(),adapter=createOMAdapter(c,{trackedBlocks:[]});c.entities.set(1,entity(1,'skeleton',30));
   const view=await adapter.observeThreats({signal});assert.equal(view.entities[0].visible,true);assert.equal(view.perception.visibilityDistance,48);
@@ -104,6 +135,34 @@ test('combat briefly retains an admissible target and immediately honors a close
   assert.equal(r.react(o).action.args.entityId,'a');b.position.x=2.9;assert.equal(r.react(o).action.args.entityId,'a');
   o.combat.attackers=[{entityId:'b',hits:1,lastHitAt:1001}];now=1001;assert.equal(r.react(o).action.args.entityId,'b');
   o.entities.push({...entity('c','creeper',4),hostile:true,visible:true});assert.equal(r.react(o).action.args.entityId,'c');
+});
+
+test('an armed shield cannot pin a retreating bot in front of a visible creeper',()=>{
+  const r=createCombatReactor({pathRetreat:true});
+  const creeper={...entity('m','creeper',3.5),hostile:true,visible:true};
+  const arrow={...entity('a','arrow'),position:{x:0,y:65,z:12},velocity:{x:0,y:0,z:-2}};
+  const o={dimension:dim,self:{position:{x:0,y:64,z:0},health:5,shield:true},entities:[creeper,arrow]};
+  const d=r.react(o);
+  assert.equal(d.action.skill,'evade');assert.equal(d.action.args.entityId,'m');
+  assert.equal(d.priority,1000);
+  creeper.visible=false;
+  assert.equal(r.react(o).action.skill,'guard');
+  creeper.position.x=7;creeper.visible=true;
+  assert.equal(r.react(o).action.skill,'guard');
+});
+
+test('a confirmed wall lets an injured traveller eat out of sight of a recent ranged attacker',()=>{
+  const r=createCombatReactor({pathRetreat:true,clock:()=>1300});
+  const mob={...entity('m','skeleton',9),hostile:true,visible:false,visibilityReason:'blocked'};
+  const o={dimension:dim,self:{position:{x:0,y:64,z:0},health:5,food:17,onGround:true},entities:[mob],
+    inventory:{'minecraft:bread':1},combat:{attackers:[{entityId:'m',hits:1,lastHitAt:1000}]}};
+  assert.equal(r.react(o).action,null);
+  assert.equal(r.react({...o,inventory:{}}).action.skill,'evade');
+  for(const change of [{visible:true},{visible:null,visibilityReason:'unloaded'},{position:{x:4,y:64,z:0}}]){
+    assert.equal(r.react({...o,entities:[{...mob,...change}]}).action.skill,'evade');
+  }
+  const creeper={...entity('x','creeper',4),hostile:true,visible:true};
+  assert.equal(r.react({...o,entities:[mob,creeper]}).action.args.entityId,'x');
 });
 
 test('target commitment expires and never authorizes attacking a neutral player',()=>{

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { planRouteAsync, readRouteWorld, isAir, isFullBlock, isHazard } from './navigation.js';
-import {walkingCell,soulSandOffset} from './ground-height.js';
+import {bedOffset,walkingCell,soulSandOffset,stairRise} from './ground-height.js';
 import { gazeAngles } from './players.js';
 import {assessFall} from './fall.js';
 import {chooseMiningTool} from './equipment.js';
@@ -13,6 +13,7 @@ import {groundIntent,applyGroundIntent,forwardIndex} from './ground-steering.js'
 import {walkTarget,continuesWalk} from './route-cursor.js';
 import {createNavigationCoordination} from './navigation-coordination.js';
 import {consumeNavigationRoute} from './route-lease.js';
+import {breathCoversCell,crossesBreath} from './cloud-escape.js';
 import {previewGroundSegment} from './route-preview.js';
 import {volumeClearance} from './traversal.js';
 import {predictMotion,createMotionProgress} from './motion-v2.js';
@@ -54,7 +55,7 @@ export async function settleGround(c,signal){
   if(!c.state.onGround||Math.hypot(c.state.velocity.x,c.state.velocity.z)>.04)await c.waitFor(()=>{alive();return c.state.onGround&&Math.hypot(c.state.velocity.x,c.state.velocity.z)<.04;},{signal,event:'physics',timeoutMs:2000});
   const feet=walkingCell(c.state.position,p=>c.world.blockAt(p));
   const support=c.world.blockAt({...feet,y:feet.y-1});
-  if(isFullBlock(support)||soulSandOffset(support))return;
+  if(isFullBlock(support)||soulSandOffset(support)||bedOffset(support)||stairRise(support))return;
   const anchor=groundAnchor(c.state.position,p=>c.world.blockAt(p));if(!anchor)return;
   try{
     await c.waitFor(()=>{
@@ -164,13 +165,14 @@ export function travelControl(state, target, getBlock, { sprint = true, sprintJu
     jump: Boolean(running && sprintJump && state.onGround && d >= longDistance && safeCorridor(state.position, direction, 6, getBlock, { headroom: 4 })) };
 }
 
-export function combatControl(state, target, mode, getBlock, { guarding = false, strafeSide = 1, spacing } = {}) {
+export function combatControl(state, target, mode, getBlock, { guarding = false, strafeSide = 1, spacing, canRetreat } = {}) {
   const dx = target.x - state.position.x, dz = target.z - state.position.z, d = Math.hypot(dx, dz) || 1;
   const forward = { x: dx / d, z: dz / d }, side = { x: forward.z * strafeSide, z: -forward.x * strafeSide };
   const radial = spacing === undefined ? 0 : Math.max(-.65, Math.min(.5, (d-spacing)*.8));
   const orbit = sign => { const x=side.x*sign+forward.x*radial,z=side.z*sign+forward.z*radial,n=Math.hypot(x,z);return {x:x/n,z:z/n}; };
   const options = mode === 'retreat' ? [{ x: -forward.x, z: -forward.z }, side, { x: -side.x, z: -side.z }] : mode === 'strafe' ? [orbit(1), orbit(-1)] : mode === 'approach' ? [forward, side, { x: -side.x, z: -side.z }] : [];
   for (const direction of options) {
+    if (mode==='retreat'&&canRetreat&&!canRetreat(direction)) continue;
     if (!safeCorridor(state.position, direction, 1.3, getBlock)) continue;
     const control = travelControl(state, { x: state.position.x + direction.x * (mode === 'approach' ? d : 2), y: state.position.y, z: state.position.z + direction.z * (mode === 'approach' ? d : 2) }, getBlock, { guarding, sprintJump: false });
     // Sprinting while facing the enemy only makes sense when closing the gap.
@@ -216,7 +218,12 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
   const start = currentFeet(), plannedCorrections = c.metrics.corrections;
   const materials = () => bridgeMaterials(c.registry, c.inventory.items(), { blockAtState: id => c.world.Block?.fromStateId(id, 0), itemValue: c.options?.bridgeItemValue || baseBridgeValue, reserve: c.options?.bridgeReserve ?? 0,dimension:c.state.dimension });
   const blocks = args.bridge === false ? [] : materials(), budget = Math.min(256, blocks.reduce((sum, b) => sum + b.count, 0));
-  const occupied=p=>[...c.entities.values()].some(e=>e.kind==='player'&&e.gameMode!==3&&String(e.id)!==String(c.state.entityId)&&Math.abs(e.position.y-p.y)<1.8&&Math.hypot(e.position.x-(p.x+.5),e.position.z-(p.z+.5))<.8);
+  // A route starting inside breath must still be able to leave it. Reject
+  // entry into other clouds even if a fresh search changed the approach.
+  const inEnd=c.state.dimension==='minecraft:the_end';
+  const occupied=p=>[...c.entities.values()].some(e=>e.kind==='player'?
+    e.gameMode!==3&&String(e.id)!==String(c.state.entityId)&&Math.abs(e.position.y-p.y)<1.8&&Math.hypot(e.position.x-(p.x+.5),e.position.z-(p.z+.5))<.8:
+    inEnd&&breathCoversCell(p,e)&&!breathCoversCell(start,e));
   const fallPolicy={health:c.state.health,minHealthAfter:c.options?.fallHealthReserve??6,maxDamage:c.options?.maxFallDamage??6};
   const dimensionDrop=c.state.dimension==='minecraft:overworld'?16:3;
   const view = readRouteWorld(c.world);
@@ -267,7 +274,9 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
         continue;
       }
       if (step.kind === 'dig') { if (!dig) throw new Error("No route mining operator."); c.stopMovement(); await dig({ ...step.position, block: step.expected }, signal); completedSteps++; continue; }
-      const corridor=(position,direction,length)=>safeCorridor(position,direction,length,getBlock);
+      const corridor=(position,direction,length)=>
+        (!inEnd||!crossesBreath(position,direction,length,c.entities.values(),start))&&
+        safeCorridor(position,direction,length,getBlock);
       const shortcuts=!c.navigationPolicy&&!c.navigationCoordinator&&!bridgeWalk&&!avoid.size;
       const comfortable=(p,d,l)=>corridor(p,d,l) && (!natural || comfortableChord(p,d,l,getBlock));
       // On an exposed path keep walking along the verified lane, but do not
@@ -323,12 +332,12 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
         for (let check = cursor; check <= last; check++) {
           const p = route.steps[check].position;
           const ground=c.world.blockAt({...p,y:p.y-1});
-          if (!isAir(c.world.blockAt(p)) || !isAir(c.world.blockAt({ ...p, y: p.y + 1 })) || !(isFullBlock(ground)||soulSandOffset(ground)) || !volumeClearance({position:{x:p.x+.5,y:p.y,z:p.z+.5},getBlock:q=>c.world.blockAt(q)}).clear) throw new RouteObstructed('SUPPORT_CHANGED', 'The route lost support or clearance.');
+          if (!isAir(c.world.blockAt(p)) || !isAir(c.world.blockAt({ ...p, y: p.y + 1 })) || !(isFullBlock(ground)||soulSandOffset(ground)||stairRise(ground)) || !volumeClearance({position:{x:p.x+.5,y:p.y,z:p.z+.5},getBlock:q=>c.world.blockAt(q)}).clear) throw new RouteObstructed('SUPPORT_CHANGED', 'The route lost support or clearance.');
         }
         if(shortcut || (step.kind==='walk' && segment.from.x!==endpoint.x && segment.from.z!==endpoint.z)) {
           const origin={...c.state.position,y:target.y},delta={x:target.x-origin.x,z:target.z-origin.z};
           const length=Math.min(2,Math.hypot(delta.x,delta.z));
-          if(length>0&&!safeCorridor(origin,delta,length,p=>c.world.blockAt(p)))throw new RouteObstructed('SUPPORT_CHANGED','The steering corridor changed.');
+          if(length>0&&!corridor(origin,delta,length))throw new RouteObstructed('SUPPORT_CHANGED','The steering corridor changed.');
         }
         if(coordinated){
           const beforeWait=Date.now();
@@ -350,7 +359,7 @@ export async function executeNavigate(c, args, signal, { place, dig, replans=0, 
           if([-1,0,1].every(dx=>[-1,0,1].every(dz=>isFullBlock(c.world.blockAt({x:foot.x+dx,y:foot.y-1,z:foot.z+dz})))))bridgeWalk=false;
         }
         if (bridgeWalk && step.kind==='walk') { control.sneak=true; control.sprint=false; control.jump=false; }
-        if (step.kind === 'jump') control.jump = c.state.position.y < target.y - .15;
+        if (step.kind === 'jump') control.jump = c.state.position.y < target.y - .15&&!stairRise(getBlock({...endpoint,y:endpoint.y-1}));
         let canMove=coordinated?direction=>coordination.allows(direction)&&safeCorridor(c.state.position,direction,Math.min(1.2,Math.hypot(target.x-c.state.position.x,target.z-c.state.position.z)),p=>c.world.blockAt(p)):undefined;
         if(step.kind==='jump'){
           const dx=target.x-c.state.position.x,dz=target.z-c.state.position.z,d=Math.hypot(dx,dz)||1;

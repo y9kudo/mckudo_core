@@ -10,9 +10,9 @@ import { solveAim } from './projectiles.js';
 import { entityPrediction } from './entity-motion.js';
 import { AimTracking } from './aim-tracking.js';
 import { shieldThreat, shieldEntities } from './shield-threats.js';
-import { miningTime, chooseMiningTool, remainingDurability } from './equipment.js';
+import { miningTime, chooseMiningTool, remainingDurability, itemDamage } from './equipment.js';
 import { isStorageBlock, storageIdentity } from './containers.js';
-import { executeNavigate, combatControl, wrapDegrees, safeCorridor, routeCanDig,settleGround } from './movement.js';
+import { executeNavigate, combatControl, wrapDegrees, safeCorridor, routeCanDig,settleGround,groundAnchor } from './movement.js';
 import { craft, ensureStation, smelt, smith } from './crafting.js';
 import { prepareBed, sleep } from './rest.js';
 import { ignitePortal, fillEndFrame, throwEye, enterPortal } from './portals.js';
@@ -28,16 +28,17 @@ import {executeFly} from './flight.js';
 import {climbLadder} from './ladder.js';
 import {bridgeTo} from './bridge.js';
 import {predictFallLanding,planPearlEscape,planIslandPearl} from './fall-safety.js';
-import {perchedDragonHead} from './dragon-melee.js';
-import {dodgeDragon} from './dragon-evasion.js';
+import {perchedDragonHead,swordContact,shallowKnockback,hasPreparedAxe} from './dragon-melee.js';
+import {dodgeDragon,dodgeFireball} from './dragon-evasion.js';
 import {executeCreativeFly} from './creative-flight.js';
 import {barter} from './bartering.js';
 import {tradeVillager} from './villager.js';
-import {fillWaterBucket} from './water.js';
-import {planRetreatExcavation} from './retreat.js';
+import {coolLava,fillWaterBucket} from './water.js';
+import {planRetreatExcavation,coveredRetreatGoals} from './retreat.js';
+import {walkingCell,stairRise} from './ground-height.js';
 import {traceVisibility,visiblePlacementCell} from './visibility.js';
 export { miningTime, chooseMiningTool } from './equipment.js';
-export const OM_SKILLS = Object.freeze(['barter', 'tradeVillager', 'creativeTake', 'creativeFly', 'potFlower', 'bridgeTo', 'climbLadder', 'fly', 'inspectStorage', 'takeStorage', 'depositStorage', 'labelStorage', 'swim', 'menuClick', 'mount', 'dismount', 'look', 'lookAtPlayer', 'lootChest', 'select', 'equipArmor', 'prepareBed', 'sleep', 'goto', 'navigate', 'pillar', 'descendPillar', 'evade', 'dig', 'gather', 'collect', 'place', 'craft', 'smith', 'ensureStation', 'smelt', 'attack', 'attackDragon', 'combat', 'guard', 'fillWaterBucket', 'waterGuard', 'waterClutch', 'escapePearl', 'shoot', 'drop', 'eat', 'wait', 'ignitePortal', 'fillEndFrame', 'throwEye', 'enterPortal']);
+export const OM_SKILLS = Object.freeze(['barter', 'tradeVillager', 'creativeTake', 'creativeFly', 'potFlower', 'bridgeTo', 'climbLadder', 'fly', 'inspectStorage', 'takeStorage', 'depositStorage', 'labelStorage', 'swim', 'menuClick', 'mount', 'dismount', 'look', 'lookAtPlayer', 'lootChest', 'select', 'equipArmor', 'prepareBed', 'sleep', 'goto', 'navigate', 'pillar', 'descendPillar', 'evade', 'dig', 'gather', 'collect', 'place', 'craft', 'smith', 'ensureStation', 'smelt', 'attack', 'attackDragon', 'combat', 'guard', 'fillWaterBucket', 'coolLava', 'waterGuard', 'waterClutch', 'escapePearl', 'shoot', 'drop', 'eat', 'wait', 'ignitePortal', 'fillEndFrame', 'throwEye', 'enterPortal']);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const floor = p => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) });
@@ -261,29 +262,59 @@ export async function runAction(c, action, signal) {
   if (skill === 'evade') {
     if (!point(args.from)) throw new Error("evade.from: Need a known point of danger.");
     if(c.state.dimension==='minecraft:the_end'){
+      if(args.dragonFireball===true)return dodgeFireball(c,args.entityId,signal);
       const step=await dodgeDragon(c,signal);
       if(step)return step;
       const exit=await cloudEscape(c,signal);
       if(exit)return navigate(c,exit,signal);
     }
-    const here=floor(c.state.position), candidates=[];
+    // A hit can push the player's centre just past an edge while part
+    // of the footprint still rests on the ledge. Match settleGround.
+    const anchor=c.state.onGround&&groundAnchor(c.state.position,p=>c.world.blockAt(p));
+    const here=anchor||walkingCell(c.state.position,p=>c.world.blockAt(p)), candidates=[];
+    const stair=stairRise(c.world.blockAt({...here,y:here.y-1}));
+    // Keep both the direct sprint and every path node outside the reach of
+    // other creepers. When already inside, allow lateral or outward motion.
+    const others=[...c.entities.values()].filter(e=>e.name==='creeper'&&e.position&&
+      String(e.id)!==String(args.entityId)&&distance(c.state.position,e.position)<16)
+      .map(e=>({e,margin:Math.min(5,distance(c.state.position,e.position))}));
+    const unsafe=p=>others.some(({e,margin})=>distance(p,e.position)+.05<margin);
+    const unsafeCell=p=>unsafe({x:p.x+.5,y:p.y,z:p.z+.5});
     const localRetreat=async()=>{
-      const control=combatControl(c.state,args.from,'retreat',p=>c.world.blockAt(p));
+      const clear=(direction,length)=>{
+        const n=Math.hypot(direction.x,direction.z);
+        if(!n)return false;
+        const start=c.state.position;
+        for(let t=.2;t<length+.2;t+=.2){
+          const scale=Math.min(t,length)/n;
+          if(unsafe({x:start.x+direction.x*scale,y:start.y,z:start.z+direction.z*scale}))return false;
+        }
+        return safeCorridor(start,direction,length,p=>c.world.blockAt(p));
+      };
+      const control=combatControl(c.state,args.from,'retreat',p=>c.world.blockAt(p),{canRetreat:dir=>clear(dir,1.3)});
       if(Math.hypot(control.x,control.z)<=.1)return null;
       const direction={x:control.x,z:control.z};
-      const long=safeCorridor(c.state.position,direction,4,p=>c.world.blockAt(p));
-      const medium=long||safeCorridor(c.state.position,direction,2.5,p=>c.world.blockAt(p));
+      const long=clear(direction,4);
+      const medium=long||clear(direction,2.5);
       c.control={...control,sprint:medium&&c.state.food>6&&!c.guarding,jump:false};
       try{await delay(long?400:medium?250:150,undefined,{signal});}finally{c.stopMovement();}
       return {ok:true,emergencyStep:true};
     };
     const threat=c.entities.get(Number(args.entityId));
     if(distance(c.state.position,args.from)<4.5||threat?.name==='creeper'&&distance(c.state.position,args.from)<6){const immediate=await localRetreat();if(immediate)return immediate;}
-    for(const dy of [0,-1,1])for(let dx=-6;dx<=6;dx++)for(let dz=-6;dz<=6;dz++) {
+    // A landing can be several levels away even when it only takes a
+    // few horizontal steps. Extend the search along the treads alone.
+    const heights=stair?[0,-1,1,-2,2,-3,3,-4,4,-5,5,-6,6]:[0,-1,1];
+    const seekShelter=args.seekCover===true&&c.state.dimension==='minecraft:overworld';
+    const lateral=[],initialGap=distance(c.state.position,args.from);
+    for(const dy of heights)for(let dx=-6;dx<=6;dx++)for(let dz=-6;dz<=6;dz++) {
+      if(Math.abs(dy)>1&&(Math.abs(dx*stair.z-dz*stair.x)>1||(dx*stair.x+dz*stair.z)*dy<=0))continue;
       const p={x:here.x+dx,y:here.y+dy,z:here.z+dz};
-      if (Math.hypot(dx,dz)<1 || distance(center(p),args.from)<distance(c.state.position,args.from)+.4) continue;
+      if(Math.hypot(dx,dz)<1||unsafeCell(p))continue;
+      const gap=distance(center(p),args.from),side=gap<initialGap+.4;
+      if(side&&(!seekShelter||gap<initialGap||Math.hypot(dx,dz)>3))continue;
       if ([...c.entities.values()].some(e=>e.name==='end_crystal' && distance(p,e.position)<12 || e.name==='area_effect_cloud' && distance(p,e.position)<(e.metadata?.radius||3)+2)) continue;
-      if(isAir(c.world.blockAt(p))&&isAir(c.world.blockAt({...p,y:p.y+1}))&&isFullBlock(c.world.blockAt({...p,y:p.y-1}))) candidates.push(p);
+      if(isAir(c.world.blockAt(p))&&isAir(c.world.blockAt({...p,y:p.y+1}))&&isFullBlock(c.world.blockAt({...p,y:p.y-1}))) (side?lateral:candidates).push(p);
     }
     const coverCache=new Map();
     const covered=p=>{const id=`${p.x},${p.y},${p.z}`;if(!coverCache.has(id))coverCache.set(id,traceVisibility({origin:{...args.from,y:args.from.y+1.5},target:{...p,x:p.x+.5,y:p.y+1.3,z:p.z+.5},getBlock:q=>c.world.blockAt(q),maxDistance:32}).reason==='blocked');return coverCache.get(id);};
@@ -292,16 +323,22 @@ export async function runAction(c, action, signal) {
     const distant=candidates.filter(p=>Math.hypot(p.x-here.x,p.z-here.z)>=3&&distance(center(p),args.from)>=distance(c.state.position,args.from)+2).slice(0,64);
     const nearby=candidates.filter(p=>Math.hypot(p.x-here.x,p.z-here.z)<3).slice(0,32);
     const groups=[...(args.seekCover===true?[distant.filter(covered),distant.filter(p=>!covered(p))]:[distant]),nearby];
+    if(seekShelter){
+      const shelter=coveredRetreatGoals({position:c.state.position,threat,entities:c.entities.values(),
+        candidates:[...lateral,...nearby,...distant],getBlock:p=>c.world.blockAt(p)});
+      if(shelter.length)groups.unshift(shelter);
+    }
     for(const goals of groups){
       if(!goals.length)continue;
       const view=readRouteWorld(c.world),revision=view.getRevision();
-      const occupied=p=>[...c.entities.values()].some(e=>(e.hostile===true||String(e.id)===String(args.entityId))&&e.position&&Math.hypot(e.position.x-p.x-.5,e.position.y-p.y,e.position.z-p.z-.5)<1.3);
-      const route=await planRouteToAnyAsync({start:here,goals,getBlock:view.getBlock,occupied,maxNodes:2500,maxDistance:12,maxDrop:1,signal},{getRevision:view.getRevision});
+      const occupied=p=>unsafeCell(p)||[...c.entities.values()].some(e=>(e.hostile===true||String(e.id)===String(args.entityId))&&e.position&&Math.hypot(e.position.x-p.x-.5,e.position.y-p.y,e.position.z-p.z-.5)<1.3);
+      const fallPolicy={health:c.state.health,minHealthAfter:c.options?.fallHealthReserve??6,maxDamage:c.options?.maxFallDamage??6};
+      const route=await planRouteToAnyAsync({start:here,goals,getBlock:view.getBlock,occupied,maxNodes:2500,maxDistance:12,maxDrop:1,fallPolicy,signal},{getRevision:view.getRevision});
       if(route.status!=='planned')continue;
       const navArgs={...route.selectedGoal,range:0,bridge:false,sprintJump:false,maxDrop:1},lease=leaseNavigationRoute(c,route,here,navArgs,()=>view.getRevision()===revision);if(lease)navArgs.routeLease=lease;
       return navigate(c,navArgs,signal);
     }
-    if(args.digEscape!==false){
+    if(args.digEscape!==false&&!others.some(({e})=>distance(c.state.position,e.position)<7)){
       const terrain=routeCanDig(c,{requireHarvest:false});
       const canDig=(b,p)=>terrain(b,p)||/(?:^|:)(?:[a-z_]+_leaves|leaves2?)$/.test(b.name||b.id)&&editDecision(c,'dig',p).allowed;
       const escape=planRetreatExcavation({position:c.state.position,from:args.from,getBlock:p=>c.world.blockAt(p),canDig,miningMs:b=>{const tool=chooseMiningTool(c.registry,b,c.inventory.items(),{held:c.inventory.held(),onGround:c.state.onGround,requireHarvest:false});return tool?.milliseconds??Infinity;}});
@@ -412,7 +449,7 @@ export async function runAction(c, action, signal) {
     if (!Number.isInteger(count) || count < 1 || count > 16 || !names.length) throw new Error("gather: ♪ In the empty class ♪ count 1–16.");
     const results = [];
     for (let i = 0; i < count; i++) {
-      const found = await c.world.findBlocks({ names, position: c.state.position, radius: 64, count: 16, signal });
+      const found = await c.world.findBlocks({ names, position: c.state.position, radius: args.localOnly===true?8:64, count: 16, signal });
       let block, lastError;
       for (const candidate of found.blocks.filter(b=>editDecision(c,'dig',b.position).allowed)) {
         try { await approach(c, candidate.position, signal); block = candidate; break; } catch (e) { signal.throwIfAborted(); lastError = e; }
@@ -477,33 +514,42 @@ export async function runAction(c, action, signal) {
     const dragon=c.entities.get(Number(args.entityId));
     if(dragon?.name!=='ender_dragon'||![5,6,7].includes(dragon.metadata?.phase))throw new Error("The dragon isn't sitting by the portal.");
     if(!c.inventory.count('netherite_sword')&&!c.inventory.count('diamond_sword')&&!c.inventory.count('iron_sword'))throw new Error("The sword is for the next fight.");
-    const sword=['netherite_sword','diamond_sword','iron_sword'].find(item=>c.inventory.count(item));
-    c.stopMovement();await select(c,sword,signal);
-    const head=()=>perchedDragonHead(dragon),withinReach=()=>{
-      const p=head(),eye={...c.state.position,y:c.state.position.y+1.62};
-      return p&&distance(eye,p)<3&&visible(c,p);
+    const airborne=c.state.onGround===false;
+    const axe=args.useHeldAxe===true;
+    if(axe&&(!hasPreparedAxe(c)||performance.now()<(c.nextAttackAt||0)))throw new Error('No prepared axe opening before cooldown.');
+    if(!axe&&airborne&&hasPreparedAxe(c))throw new Error('No airborne sword opening with another weapon.');
+    if(airborne&&(!shallowKnockback(c,c.state.position)||performance.now()<(c.nextAttackAt||0)||
+      ![6,7].includes(dragon.metadata.phase)))throw new Error('No safe airborne opening for an immediate strike.');
+    const weapon=airborne||axe?c.inventory.held().name:['netherite_sword','diamond_sword','iron_sword'].find(item=>c.inventory.count(item));
+    if(!airborne){c.stopMovement();if(!axe)await select(c,weapon,signal);}
+    const contact=()=>{
+      if(c.entities.get(Number(args.entityId))!==dragon||![5,6,7].includes(dragon.metadata?.phase))return null;
+      const eye={...c.state.position,y:c.state.position.y+1.62};
+      return swordContact(eye,perchedDragonHead(dragon),q=>c.world.blockAt(q));
     };
-    if(!withinReach())throw new Error("Dragon Head outside the confirmed sword distance.");
+    if(!contact())throw new Error("Dragon head outside the confirmed sword distance.");
     while(performance.now()<(c.nextAttackAt||0)){alive(c,signal);await delay(25,undefined,{signal});}
     let criticalAttempted=false;
-    if(args.critical!==false&&c.state.health>12&&c.state.food>6&&c.state.onGround&&isAir(c.world.blockAt({...floor(c.state.position),y:Math.floor(c.state.position.y)+2}))){
+    if(!axe&&args.critical!==false&&c.state.health>12&&c.state.food>6&&c.state.onGround&&isAir(c.world.blockAt({...floor(c.state.position),y:Math.floor(c.state.position.y)+2}))){
       c.control={x:0,z:0,jump:true,sprint:false,sneak:false};
       try{await delay(75,undefined,{signal});}finally{c.control={x:0,z:0,jump:false,sprint:false,sneak:false};}
       try{await c.waitFor(()=>!c.state.onGround&&c.state.velocity.y<-.02,{signal,event:'physics',timeoutMs:650});criticalAttempted=true;}catch{criticalAttempted=false;}
     }
     alive(c,signal);
-    if(![5,6,7].includes(dragon.metadata?.phase)||!withinReach())throw new Error("Head position changed before impact.");
-    const target=head(),before=dragon.metadata?.health??null,hits=c.endgame.ownDragonHits||0;
+    const target=contact();
+    if(!target)throw new Error("Head position changed before impact.");
+    const before=dragon.metadata?.health??null,hits=c.endgame.ownDragonHits||0;
     c.lookAt(target,{signal,immediate:true});
     // The server allocates dragon part IDs directly after the parent ID; head is first.
     const headId=Number(dragon.id)+1;
     if(c.entities.has(headId))throw new Error("ID The head matches another entity.");
     c.write('use_entity',{target:headId,mouse:1,sneaking:false});c.write('arm_animation',{hand:0});
-    c.nextAttackAt=performance.now()+weaponProfile(sword).cooldownMs;
+    c.nextAttackAt=performance.now()+weaponProfile(weapon).cooldownMs;
     try{await c.waitFor(()=>c.endgame.ownDragonHits>hits||before!==null&&(dragon.metadata?.health??before)<before,{signal,event:'entity',timeoutMs:700});}catch{}
     return {ok:true,sent:true,criticalAttempted,damageConfirmed:(c.endgame.ownDragonHits||0)>hits||before!==null&&(dragon.metadata?.health??before)<before,headId};
   }
   if (skill === 'fillWaterBucket') return fillWaterBucket(c,args,signal,select);
+  if (skill === 'coolLava') return coolLava(c,args,signal,select);
   if (skill === 'waterGuard') {
     if(c.state.dimension==='minecraft:the_nether')throw new Error("Water evaporates in the Nether; waterGuard unavailable.");
     const foot=floor(c.state.position),below={...foot,y:foot.y-1};
@@ -520,7 +566,9 @@ export async function runAction(c, action, signal) {
   }
   if (skill === 'escapePearl') {
     if(!c.inventory.count('ender_pearl'))throw new Error("No Kreyle pearls for emergency throw.");
+    if(!(c.state.health>5))throw new Error("Insufficient health for pearl damage.");
     c.stopMovement();await select(c,'ender_pearl',signal);
+    if(!(c.state.health>5))throw new Error("Health fell below the pearl safety margin during selection.");
     const plan=args.island===true?planIslandPearl(c.state,p=>c.world.blockAt(p),c.entities.values()):
       planPearlEscape(c.state,p=>c.world.blockAt(p),{endermen:c.entities.values()});
     if(!plan)throw new Error("No confirmed wide area for safe throwing of pearls.");
@@ -581,6 +629,10 @@ export async function runAction(c, action, signal) {
       while(performance.now()<until){
         alive(c,signal);if(performance.now()<(c.shieldDisabledUntil||0))return {ok:true,shieldDisabled:true};
         if(args.reactive===true){
+          if(args.yieldToCreeper===true&&[...c.entities.values()].some(e=>e.name==='creeper'&&e.position&&
+            distance(c.state.position,e.position)<=5&&traceVisibility({origin:{...c.state.position,y:c.state.position.y+1.62},
+              target:{...e.position,y:e.position.y+1},getBlock:p=>c.world.blockAt(p),maxDistance:6}).visible))
+            return {ok:true,explosiveNearby:true};
           const threat=shieldThreat(c.state,shieldEntities(c),{getBlock:p=>c.world.blockAt(p)});
           if(threat){quietAt=null;c.lookAt(threat.point,{signal,turnSpeed:1080});c.shieldDebug={target:threat.entity.id,anticipating:threat.anticipating,impactTicks:threat.ticks,raisedAt,estimatedActiveAt:raisedAt+250,at:Date.now()};}
           else{quietAt??=performance.now();if(performance.now()-quietAt>=125)return {ok:true,guardingRequested:true,threatCleared:true};}
@@ -662,10 +714,21 @@ async function shootAttempt(c, args, signal, onRelease=()=>{}) {
     if(e.name==='ender_dragon' && [5,6,7,9].includes(e.metadata?.phase))throw new Error("Dragon sits or dies: No need for a shot now.");
     return e;
   };
-  const initialTarget=target(); await select(c, weapon, signal); c.stopMovement();
+  const initialTarget=target();
+  let choice=weapon;
+  if(weapon==='bow'){
+    const bows=c.inventory.items().filter(i=>i.name==='bow'&&i.slot<=44);
+    const current=c.inventory.held()?.name==='bow'?c.inventory.held():bows.find(i=>i.slot>=36)??bows[0];
+    if(current&&remainingDurability(current,c.registry)<=1){
+      const spare=bows.find(i=>remainingDurability(i,c.registry)>1);
+      if(spare)choice=spare;
+    }
+  }
+  await select(c,choice,signal);
+  c.stopMovement();
   const loaded = () => c.inventory.held()?.raw.components?.find(p => p.type === 'charged_projectiles')?.data?.projectiles || [];
   const ammunition = () => c.inventory.count('arrow') + c.inventory.count('spectral_arrow') + c.inventory.count('tipped_arrow');
-  const durabilityUsed=()=>c.inventory.held()?.raw.components?.find(p=>p.type==='damage')?.data??0;
+  const durabilityUsed=()=>itemDamage(c.inventory.held());
   if (!ammunition() && !(weapon === 'crossbow' && loaded().length)) throw new Error("No arrows.");
   const tracker = new AimTracking();
   const aim = stage => {
@@ -675,6 +738,8 @@ async function shootAttempt(c, args, signal, onRelease=()=>{}) {
       // body hitbox, below the midpoint of the enclosing render bounds.
       const height = e.name==='ender_dragon'?3.6:e.kind === 'player' ? ({1:.6,2:.2,3:.6,4:.6,5:1.5})[e.metadata?.pose]??1.8 : c.registry.entitiesByName[e.name]?.height??1.8;
     const solution = solveAim({ origin: { ...s.position, y: s.position.y + 1.52 }, target: { ...e.position, y: e.position.y + height / 2 }, targetVelocity: motion.velocity,
+      // A high bow arc onto a stationary crystal can spend over 80 ticks in flight.
+      maxTicks:e.name==='end_crystal'&&weapon==='bow'?110:80,
       predictTarget: entityPrediction(e, { ...motion, height, getBlock }),
       inheritedVelocity: { x: s.velocity.x, y: s.onGround ? 0 : s.velocity.y, z: s.velocity.z }, weapon, chargeTicks, getBlock });
     if (solution.status !== 'aimed') throw new Error(`No trajectory: ${solution.reason}.`);

@@ -36,11 +36,11 @@ export function createFletcherSupply({client,clock=Date.now,resourceFactory}){
     working=plans.get(key);
     return working.react(o);
   }
-  function react(o,{arrows=96,wantBow=true}={}){
+  function react(o,{arrows=96,wantBow=true,replaceBow=false}={}){
     working=station=active=null;
     if(o.dimension!=='minecraft:overworld'||!o.self.position||o.self.health<12||o.self.onGround===false)return null;
     const inv=n=>o.inventory?.[name(n)]||0,p=o.self.position;
-    const needBow=wantBow&&!inv('bow'),needArrows=inv('arrow')<arrows;
+    const needBow=wantBow&&(replaceBow||!inv('bow')),needArrows=inv('arrow')<arrows;
     if(!needBow&&!needArrows)return null;
     const demand=Math.ceil(Math.max(0,arrows-inv('arrow'))/16)+(needBow?2:0);
     search(p);

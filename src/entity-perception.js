@@ -2,7 +2,7 @@ import {traceVisibility} from '../packages/omconnect/src/visibility.js';
 import {shieldEntities,usingRangedWeapon} from '../packages/omconnect/src/shield-threats.js';
 import {wearsGold} from '../packages/omconnect/src/bartering.js';
 
-const projectiles=new Set(['arrow','spectral_arrow','trident','small_fireball','fireball']);
+const projectiles=new Set(['arrow','spectral_arrow','trident','small_fireball','fireball','dragon_fireball']);
 const hostileNames=new Set(['zombie','husk','drowned','skeleton','stray','creeper','blaze','wither_skeleton','witch','phantom','pillager','spider','cave_spider','ghast','magma_cube','hoglin','zoglin','piglin_brute']);
 export const hostileEntity=(entity,{dimension,gold=false}={})=>hostileNames.has(entity.name)||entity.name==='piglin'&&dimension==='minecraft:the_nether'&&!gold;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);

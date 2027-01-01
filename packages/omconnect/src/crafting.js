@@ -1,6 +1,7 @@
 import { isAir, isFullBlock } from './navigation.js';
 import {routeCanDig} from './movement.js';
 import {workstationAlcoves} from './station-site.js';
+import {editDecision} from './protection.js';
 import {OMActionError} from './failures.js';
 import {JAVA_RELEASE_PROTOCOLS} from './java-route.js';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -115,13 +116,15 @@ export async function closeMenu(c, window, signal) {
   }
 }
 
-async function openStation(c, station, position, signal, runtime) {
+async function openStation(c, station, position, signal, runtime, checkAdjacent) {
   if (c.containers.current || c.inventory.cursor) throw new Error("Close the window and clear the cursor first.");
-  await runtime.approach(c, position, signal);
+  if(checkAdjacent)checkAdjacent();
+  else await runtime.approach(c, position, signal);
   if (c.world.blockAt(position)?.name !== station) throw new Error("Workstation changed.");
   c.stopMovement(); c.lookAt({ x: position.x + .5, y: position.y + .5, z: position.z + .5 });
   await c.waitForLook?.({ signal }); c.containerRequest = true;
   try {
+    checkAdjacent?.();
     c.write('block_place', { hand: 0, location: position, direction: 1, cursorX: .5, cursorY: .5, cursorZ: .5, insideBlock: false, sequence: ++c.sequence });
     await c.waitFor(() => c.containers.current?.ready === true, { signal, event: 'container', timeoutMs: 4000 });
     const window = c.containers.current, expected = {crafting_table:12,furnace:14,smithing_table:21,brewing_stand:11}[station];
@@ -142,7 +145,7 @@ export async function craft(c, args, signal, runtime) {
       let recipe = chooseCraftingRecipe(c.registry, item, c.inventory.snapshot(), {...args,recipeBook:c.recipeBook});
       if (!recipe) throw new Error(`Insufficient ingredients or no supported recipe ${item}.`);
       if (recipe.table && !window) {
-        const station = await ensureStation(c, { station: 'crafting_table', gather: args.gather !== false }, signal, runtime);
+        const station = await ensureStation(c, { station: 'crafting_table', gather: args.gather !== false, localOnly:args.localOnly }, signal, runtime);
         // Making a missing station may have consumed some of the same planks.
         recipe = chooseCraftingRecipe(c.registry, item, c.inventory.snapshot(), {...args,recipeBook:c.recipeBook});
         if (!recipe) throw new Error(`After the station is prepared, there are no ingredients ${item}.`);
@@ -205,11 +208,11 @@ export async function craft(c, args, signal, runtime) {
   }
 }
 
-export async function ensurePlanks(c, count, signal, runtime) {
+export async function ensurePlanks(c, count, signal, runtime, localOnly=false) {
   const total = () => c.inventory.items().filter(s => s.name.endsWith('_planks')).reduce((n, s) => n + s.count, 0);
   for (let attempt = 0; total() < count && attempt < 16; attempt++) {
     let log = c.inventory.items().find(s => /(_log|_stem)$/.test(s.name));
-    if (!log) { await runtime.run(c, { skill: 'gather', args: { block: '#logs', count: 1 } }, signal); log = c.inventory.items().find(s => /(_log|_stem)$/.test(s.name)); }
+    if (!log) { await runtime.run(c, { skill: 'gather', args: { block: '#logs', count: 1, ...(localOnly?{localOnly:true}:{}) } }, signal); log = c.inventory.items().find(s => /(_log|_stem)$/.test(s.name)); }
     if (!log) throw new Error("Mining did not bring wood.");
     const output = c.registry.itemsArray.find(i => i.name.endsWith('_planks') && craftingRecipes(c.registry, i.name).some(r => r.cells.some(cell => cell.choices.includes(log.name))));
     if (!output) throw new Error(`No recipe for the board from ${log.name}.`);
@@ -223,30 +226,44 @@ export async function ensureStation(c, args, signal, runtime) {
   const station = id(args.station || args.item), gather = args.gather !== false;
   if (!['crafting_table', 'furnace','smithing_table','brewing_stand'].includes(station)) throw new Error("Unknown work station.");
   live(c, signal);
-  const found = await c.world.findBlocks({ names: [station], position: c.state.position, radius: 64, count: 12, signal });
-  for (const candidate of found.blocks) {
-    if(Math.abs(candidate.position.y-c.state.position.y)>4)continue;
-    if(station==='furnace'&&busyFurnaces.get(c)?.get(furnaceLocation(c,candidate.position))>Date.now())continue;
-    try { await runtime.approach(c, candidate.position, signal); return { ok: true, station: 'minecraft:' + station, position: candidate.position, created: false }; }
-    catch { signal?.throwIfAborted(); }
+  const localOnly=args.localOnly===true;
+  const found = await c.world.findBlocks({ names: [station], position: c.state.position, radius: localOnly?8:64, count: 12, signal });
+  const local=[],distant=[];
+  for(const {position} of found.blocks){
+    if(Math.abs(position.y-c.state.position.y)>4)continue;
+    // On long trips the last furnace can still be in loaded chunks even
+    // after the agent has packed a replacement for the next stop.
+    const defer=c.inventory.count(station)>0&&distance(position,c.state.position)>8;
+    (defer?distant:local).push(position);
   }
+  async function reuse(positions){
+    for(const position of positions){
+      if(station==='furnace'&&busyFurnaces.get(c)?.get(furnaceLocation(c,position))>Date.now())continue;
+      try{
+        await runtime.approach(c,position,signal);
+        return {ok:true,station:'minecraft:'+station,position,created:false};
+      }catch{signal?.throwIfAborted();}
+    }
+  }
+  const nearby=await reuse(local);
+  if(nearby)return nearby;
   if (!c.inventory.count(station)) {
-    if (gather && station === 'crafting_table') await ensurePlanks(c, 4, signal, runtime);
+    if (gather && station === 'crafting_table') await ensurePlanks(c, 4, signal, runtime,localOnly);
     if (gather && station === 'furnace') {
-      await ensureStation(c, { station: 'crafting_table' }, signal, runtime);
+      await ensureStation(c, { station: 'crafting_table',localOnly }, signal, runtime);
       if (!c.inventory.items().some(i => /^(wooden|stone|iron|golden|diamond|netherite)_pickaxe$/.test(i.name))) {
-        await ensurePlanks(c, 5, signal, runtime);
+        await ensurePlanks(c, 5, signal, runtime,localOnly);
         if (c.inventory.count('stick') < 2) await craft(c, { item: 'stick', count: 2 }, signal, runtime);
-        await craft(c, { item: 'wooden_pickaxe', count: 1 }, signal, runtime);
+        await craft(c, { item: 'wooden_pickaxe', count: 1,localOnly }, signal, runtime);
       }
       const stone = () => c.inventory.items().filter(i => stoneMaterials.has(i.name)).reduce((n, s) => n + s.count, 0);
-      for (let attempts = 0; stone() < 8 && attempts < 8; attempts++) await runtime.run(c, { skill: 'gather', args: { block: 'stone', item: 'cobblestone', count: 1 } }, signal);
+      for (let attempts = 0; stone() < 8 && attempts < 8; attempts++) await runtime.run(c, { skill: 'gather', args: { block: 'stone', item: 'cobblestone', count: 1, ...(localOnly?{localOnly:true}:{}) } }, signal);
     }
     if (!gather && !chooseCraftingRecipe(c.registry,station,c.inventory.snapshot(),{recipeBook:c.recipeBook})) {
       throw new OMActionError('INSUFFICIENT_RESOURCES',`No usable ${station} or ingredients for a replacement.`,
         {complete:false,facts:{missingStation:'minecraft:'+station}});
     }
-    await craft(c, { item: station, count: 1, gather }, signal, runtime);
+    await craft(c, { item: station, count: 1, gather, localOnly }, signal, runtime);
   }
   const origin = plain(c.state.position), positions = [];
   for (let y = origin.y - 1; y <= origin.y + 1; y++) for (let x = origin.x - 3; x <= origin.x + 3; x++) for (let z = origin.z - 3; z <= origin.z + 3; z++) {
@@ -262,6 +279,8 @@ export async function ensureStation(c, args, signal, runtime) {
       return { ok: true, serverConfirmed: true, station: 'minecraft:' + station, position, created: true };
     } catch (error) { signal?.throwIfAborted(); lastError = error; if (!c.inventory.count(station)) throw error; }
   }
+  const fallback=await reuse(distant);
+  if(fallback)return fallback;
   // A staircase can have no free side cell at all. Open a verified natural
   // alcove instead of requesting the same impossible placement indefinitely.
   const alcoves=workstationAlcoves({position:c.state.position,getBlock:p=>c.world.blockAt(p),canDig:routeCanDig(c),
@@ -292,6 +311,56 @@ const furnaceReservations = new Set();
 // An interrupted batch can leave output behind. Do not assume it is ours,
 // and do not let one occupied furnace monopolize every future station search.
 const busyFurnaces = new WeakMap();
+// At most one interrupted, fully staged batch per live client. Never
+// serialize a claim to a container or infer it from output alone.
+const interruptedBatches=new WeakMap();
+function sameFurnace(c,ticket){
+  const {dimension,position,connection,until}=ticket;
+  if(Date.now()>until||c.connectionAbort!==connection||connection?.signal?.aborted||
+    c.state.dimension!==dimension||!c.state.position||c.state.health<=0||
+    distance(position,c.state.position)>12)return false;
+  const b=c.world.blockAt(position);
+  return b?.name==='furnace'&&c.protection?.owns?.(dimension,position,b)&&editDecision(c,'dig',position).allowed&&
+    ![...c.entities.values()].some(e=>(e.kind==='player'||e.name==='player')&&
+      (!e.position||distance(e.position,position)<16));
+}
+export function interruptedSmelt(c){
+  const ticket=interruptedBatches.get(c);
+  if(!ticket)return null;
+  if(!sameFurnace(c,ticket)){interruptedBatches.delete(c);return null;}
+  return {item:'minecraft:'+ticket.item,count:ticket.remaining,resume:true};
+}
+async function resumeSmelt(c,item,signal,runtime){
+  const t=interruptedBatches.get(c);
+  if(!interruptedSmelt(c)||t.item!==item||furnaceReservations.has(t.key))
+    throw new Error('No verified interrupted furnace batch.');
+  interruptedBatches.delete(c);
+  furnaceReservations.add(t.key);
+  let window;
+  try{
+    window=await openStation(c,'furnace',t.position,signal,runtime);
+    const m=menu(c,window);
+    const plainStack=(s,name)=>!s||s.name===name&&!s.raw?.nbtData&&
+      !s.raw?.components?.length&&!s.raw?.removeComponents?.length;
+    const check=()=>{
+      const [input,fuel,output]=m.slots();
+      if(!sameFurnace(c,t)||!plainStack(input,t.input)||!plainStack(fuel,t.fuel)||
+        !plainStack(output,item)||quantity(input)+quantity(output)!==t.remaining||quantity(fuel)>t.fuelCount)
+        throw new Error('Interrupted furnace contents or ownership changed.');
+      return quantity(output)===t.remaining;
+    };
+    // An in-progress input and its output may arrive in separate packets.
+    // Check the complete opening window and again immediately before taking.
+    if(!check())await c.waitFor(()=>quantity(m.slots()[2])===t.remaining&&!m.slots()[0],
+      {event:'container',signal,timeoutMs:t.remaining*11000+3000});
+    live(c,signal);
+    if(!check())throw new Error('Interrupted furnace contents changed.');
+    const before=c.inventory.count(item);
+    await withdraw(c,m,2,signal);
+    if(c.inventory.count(item)-before!==t.remaining)throw new Error('Interrupted furnace output changed.');
+    return {ok:true,serverConfirmed:true,item:'minecraft:'+item,produced:t.remaining,station:t.position,resumed:true};
+  }finally{try{await closeMenu(c,window,signal);}finally{furnaceReservations.delete(t.key);}}
+}
 const furnaceLocation=(client,p)=>client.state.dimension+'/'+p.x+','+p.y+','+p.z;
 function markBusy(client,position){
   const map=busyFurnaces.get(client)??new Map();
@@ -334,19 +403,35 @@ export async function smith(c,args,signal,runtime){
 export async function smelt(c, args, signal, runtime) {
   const item = id(args.item), count = integer(args.count ?? 1, 1, 64, 'smelt.count'), recipe = smeltingRecipe(c.registry, item);
   if (!recipe) throw new Error(`Smooth ${item} Not yet supported.`);
+  if(args.resume===true)return resumeSmelt(c,item,signal,runtime);
   const input = args.input ? id(args.input) : recipe.inputs.find(n => c.inventory.count(n) >= count);
   if (!recipe.inputs.includes(input) || c.inventory.count(input) < count) throw new Error("Insufficient ingredients for smelting.");
   const fuel = args.fuel ? id(args.fuel) : c.inventory.items().filter(i => fuelItems(i.name) * i.count >= count).sort((a, b) => fuelItems(b.name) - fuelItems(a.name))[0]?.name;
   const fuelCount = args.fuelCount ?? Math.ceil(count / fuelItems(fuel || ''));
   if (!fuel || !fuelItems(fuel) || !Number.isInteger(fuelCount) || fuelCount < 1 || fuelCount > 64 || fuelItems(fuel) * fuelCount < count || c.inventory.count(fuel) < fuelCount + (fuel === input ? count : 0)) throw new Error("Fuel insufficient for the whole batch of smelting.");
-  const station = await ensureStation(c, { station: 'furnace', gather: args.gather !== false }, signal, runtime);
+  let station,checkAdjacent;
+  if(args.campFurnace!==undefined){
+    const position={...args.campFurnace},dimension=c.state.dimension;
+    const claim={position,dimension,connection:c.connectionAbort,until:Date.now()+5000};
+    checkAdjacent=()=>{
+      live(c,signal);
+      const p=c.state.position&&plain(c.state.position);
+      if(!p||!c.state.onGround||dimension!=='minecraft:overworld'||count>3||
+         ![position.x,position.y,position.z].every(Number.isInteger)||p.y!==position.y||
+         Math.abs(p.x-position.x)+Math.abs(p.z-position.z)!==1||!sameFurnace(c,claim))
+        throw new Error('The personal camp furnace is no longer safely adjacent.');
+    };
+    checkAdjacent();
+    station={position};
+  }else station=await ensureStation(c, { station: 'furnace', gather: args.gather !== false }, signal, runtime);
   if (c.inventory.count(input) < count || c.inventory.count(fuel) < fuelCount + (fuel === input ? count : 0)) throw new Error("The station was prepared and spent the necessary materials.");
   const key = `${c.options.host}:${c.options.port}:${c.state.dimension}:${station.position.x},${station.position.y},${station.position.z}`;
   // Wait for a local user of the same furnace instead of repeatedly failing/replanning.
   while(furnaceReservations.has(key)){live(c,signal);await new Promise((resolve,reject)=>{const timer=setTimeout(done,100);const abort=()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);reject(signal.reason);};function done(){signal?.removeEventListener('abort',abort);resolve();}signal?.addEventListener('abort',abort,{once:true});});}
-  furnaceReservations.add(key); let window;
+  furnaceReservations.add(key); let window,ticket,produced=0;
   try {
-    window = await openStation(c, 'furnace', station.position, signal, runtime); const m = menu(c, window);
+    window = await openStation(c, 'furnace', station.position, signal, runtime,checkAdjacent); const m = menu(c, window);
+    checkAdjacent?.();
     if (m.slots().slice(0, 3).some(Boolean)) {
       markBusy(c,station.position);
       throw new Error("Furnace is busy: existing items are not used.");
@@ -359,7 +444,12 @@ export async function smelt(c, args, signal, runtime) {
       if (source < 0) throw new Error(`The subject is gone ${name}.`);
       await moveOne(c, m, source, slot, signal);
     }
-    let produced = 0; const deadline = Date.now() + count * 11000 + 10000;
+    if(args.trackBatch===true&&count<=3){
+      ticket={position:{...station.position},dimension:c.state.dimension,connection:c.connectionAbort,
+        key,item,input,fuel,fuelCount,until:Date.now()+90000};
+      if(!sameFurnace(c,ticket))ticket=null;
+    }
+    const deadline = Date.now() + count * 11000 + 10000;
     while (produced < count) {
       live(c, signal);
       await c.waitFor(() => m.slots()[2]?.name === item, { event: 'container', signal, timeoutMs: Math.max(1, Math.min(15000, deadline - Date.now())) });
@@ -369,5 +459,11 @@ export async function smelt(c, args, signal, runtime) {
     // Unburnt fuel remains owned by this bot. Burning fuel cannot be recovered.
     if (m.slots()[1]) await withdraw(c, m, 1, signal);
     return { ok: true, serverConfirmed: true, item: 'minecraft:' + item, produced, station: station.position };
-  } finally { try { await closeMenu(c, window, signal); } finally { furnaceReservations.delete(key); } }
+  } catch (error) {
+    if(signal?.aborted&&ticket&&produced<count&&sameFurnace(c,ticket))
+      interruptedBatches.set(c,{...ticket,remaining:count-produced});
+    throw error;
+  } finally {
+    try { await closeMenu(c, window, signal); } finally { furnaceReservations.delete(key); }
+  }
 }

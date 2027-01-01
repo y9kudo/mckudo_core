@@ -5,6 +5,91 @@ import {executeSwim} from '../src/swimming.js';
 const air={name:'air',shapes:[]},water={name:'water',shapes:[],getProperties:()=>({level:0})},stone={name:'stone',shapes:[[0,0,0,1,1,1]]};
 const pool=p=>p.y<0?stone:p.y<6?water:air;
 const point=(x,y=1,z=0)=>({x,y,z});
+test('surface swim reaches dry ground using physics and abandons an altered bank',async()=>{
+  const bank={...stone,boundingBox:'block',name:'grass_block'};
+  for(const [changed,height] of [[false,0],[true,0],[false,1]]){
+    let ticks=0,stopped=false;
+    const read=p=>p.x<=0&&p.y<64+height?bank:p.y>=64?air:p.x>=13?changed&&ticks>42&&p.x===13?null:bank:water;
+    const c={world:{blockAt:read},selfMetadata:{air_supply:300},
+      state:{position:point(.5,64+height,.5),velocity:point(0,0,0),health:20,food:20,onGround:true},
+      lookAt(){},stopMovement(){stopped=true;this.control={};},control:{},
+      async waitFor(check){
+        while(!check()){
+          if(++ticks>380)throw new Error('Surface crossing did not finish');
+          this.state=stepPhysics(this.state,this.control,read);
+          assert.ok(this.state.position.y>62.4,'keep the head above water');
+        }
+      }};
+    const cross=executeSwim(c,{surface:true,position:point(13,64)},new AbortController().signal);
+    if(!changed){
+      assert.equal((await cross).mode,'swim');
+      assert.equal(c.state.onGround,true);
+      assert.equal(Math.floor(c.state.position.x),13);
+      assert.equal(c.state.position.y,64);
+      assert.ok(ticks>50);
+    }else{
+      await assert.rejects(cross,/changed/);
+      assert.ok(c.state.position.x<12);
+    }
+    assert.equal(stopped,true);
+  }
+});
+
+test('a confirmed descent resurfaces and walks out, including an interrupted underwater approach',async()=>{
+  const shore={...stone,boundingBox:'block'};
+  const read=p=>p.x<=0&&p.y<81?shore:p.y>=64?air:p.x>23||p.y<54?shore:water;
+  for(const submerged of [false,true]){
+    let ticks=0,low=100,under=0;
+    const c={world:{blockAt:read},selfMetadata:{air_supply:300},state:{position:submerged?point(6.5,58.4,.5):point(.5,81,.5),
+      velocity:point(0,0,0),onGround:!submerged,health:20,food:20},control:{},lookAt(){},stopMovement(){this.control={};},
+      async waitFor(check){
+        while(!check()){
+          if(++ticks>460)throw Error('Did not reach dry ground');
+          this.state=stepPhysics(this.state,this.control,read);
+          low=Math.min(low,this.state.position.y);
+          if(this.state.position.y<62.4)under++;
+          assert.ok(!this.state.onGround||this.state.position.y===81||this.state.position.y===64);
+        }
+      }};
+    const args={surface:true,position:point(24,64)};
+    if(!submerged)await assert.rejects(executeSwim(c,args,new AbortController().signal),/No observed/);
+    const result=await executeSwim(c,{...args,dive:true},new AbortController().signal);
+    assert.equal(result.mode,'swim');
+    assert.ok(low<62&&low>55);
+    assert.ok(under>0&&under<80);
+    assert.equal(c.state.onGround,true);
+    assert.equal(c.state.position.y,64);
+    assert.equal(Math.floor(c.state.position.x),24);
+  }
+});
+
+test('an observed long inlet can be crossed with one verified turn, without clipping dry land',async()=>{
+  const shore={...stone,boundingBox:'block'};
+  const plants={...water,name:'kelp'};
+  for(const [x,z] of [[76,0],[32,36],[16,-14]]){
+    let ticks=0;
+    const read=p=>p.x<=0&&p.y<81?shore:p.y>=64?air:p.y<53||p.x===x&&p.z===z?shore:
+      p.x===4&&p.y===60?plants:water;
+    const c={world:{blockAt:read},selfMetadata:{air_supply:300},state:{position:point(.5,81,.5),
+      velocity:point(0,0,0),onGround:true,health:20,food:20},control:{},lookAt(){},stopMovement(){this.control={};},
+      async waitFor(check){
+        while(!check()){
+          if(++ticks>1050)throw Error('Did not reach an observed exit within the expedition timeout');
+          this.state=stepPhysics(this.state,this.control,read);
+          assert.ok(this.state.position.y>55);
+          if(z&&this.state.position.x<x-1)assert.ok(Math.abs(this.state.position.z-.5)<.18,'do not cut the corner');
+        }
+      }};
+    const args={surface:true,dive:true,position:point(x,64,z)};
+    const result=await executeSwim(c,args,new AbortController().signal);
+    assert.equal(result.mode,'swim');
+    assert.equal(c.state.onGround,true);
+    assert.equal(c.state.position.y,64);
+    assert.equal(Math.floor(c.state.position.x),x);
+    assert.equal(Math.floor(c.state.position.z),z);
+  }
+});
+
 test('OMVectorize navigates vertically and diagonally through water',()=>{
   const r=planSwimRoute({start:point(0),goal:point(2,3,2),getBlock:pool,maxNodes:500});
   assert.equal(r.status,'planned');assert.equal(r.mode,'swim');assert.ok(r.waypoints.some(p=>p.y>2));assert.ok(r.airRemainingTicks>=60);

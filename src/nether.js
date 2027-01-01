@@ -2,6 +2,7 @@ import {catalogFromMinecraftData,resourceId} from './catalog.js';
 import {createSurvivalReactor} from './survival-brain.js';
 import {planExploration} from './exploration.js';
 import {fortressAscent} from './fortress-ascent.js';
+import {netherMiningStep} from './nether-mining.js';
 import {isAir,isFullBlock,isHazard} from './navigation.js';
 import {wearsGold} from '../packages/omconnect/src/bartering.js';
 import {bridgeMaterials} from '../packages/omconnect/src/movement.js';
@@ -49,6 +50,7 @@ export function createNetherReactor({client,catalog=client?.registry&&catalogFro
       const p={x:here.x+dx,y:here.y,z:here.z+dz};if(visited.some(v=>key(v)===key(p)))continue;
       if(!supported(client.world.blockAt({...p,y:p.y-1})))continue;
       const cells=[{...p,y:p.y+1},p];
+      if(visited.some(q=>q.x===p.x&&q.z===p.z&&[1,2].includes(q.y-p.y)))continue;
       if(cells.some(p=>{const b=client.world.blockAt(p);return !isAir(b)&&(!['netherrack','blackstone','basalt'].includes(name(b))||!b.diggable||[[0,1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].some(([x,y,z])=>{const n=client.world.blockAt({x:p.x+x,y:p.y+y,z:p.z+z});return !n||isHazard(n)||/gravel|sand$/.test(name(n));}));}))continue;
       const cell=cells.find(p=>!isAir(client.world.blockAt(p))),response=choose(cell?act('dig',{...cell,block:resourceId(name(client.world.blockAt(cell)))},"Clear a dry passage while keeping the supporting floor intact."):act('navigate',{...p,range:0,bridge:false,maxDrop:2,sprintJump:false},"Continue through the surveyed Nether passage."));
       if(response)return response;
@@ -94,7 +96,11 @@ export function createNetherReactor({client,catalog=client?.registry&&catalogFro
         if(exit)return exit;
       }
     }
-    if(!Object.keys(remaining).length){const decision=explore(o);return {...decision,reason:`Explore the observed Nether: ${maxExploredDistance.toFixed(1)} / ${exploreDistance} blocks from the entry point. ${decision.reason||''}`};}
+    if(!Object.keys(remaining).length){
+      const drift=goal['minecraft:quartz']&&netherMiningStep({client,observation:o,start:here,remaining,blocked,visited,surveyFrom:startPosition});
+      const decision=drift||explore(o);
+      return {...decision,reason:`Explore the observed Nether: ${maxExploredDistance.toFixed(1)} / ${exploreDistance} blocks from the entry point. ${decision.reason||''}`};
+    }
     const piglins=(o.entities||[]).filter(e=>e.name==='piglin'&&distance(e.position,o.self.position)<24);
     if(!wearsGold(o.equipment)){
       const gold=Object.entries(o.inventory||{}).find(([id,n])=>n>0&&/^minecraft:golden_(boots|helmet|leggings|chestplate)$/.test(id));
@@ -136,6 +142,8 @@ export function createNetherReactor({client,catalog=client?.registry&&catalogFro
     }
     const specialty=new Set(['minecraft:blaze_rod','minecraft:ender_pearl','minecraft:magma_cream','minecraft:ghast_tear','minecraft:wither_skeleton_skull','minecraft:porkchop','minecraft:nether_wart']);
     const ordinary=Object.fromEntries(Object.entries(goal).filter(([id])=>remaining[id]&&!specialty.has(id)));
+    const mine=netherMiningStep({client,observation:o,start:here,remaining,blocked,visited});
+    if(mine)return mine;
     if(Object.keys(ordinary).length){const r=supply(ordinary,o);if(r?.action)return r;}
     const preferred=[...landmarks.values()].filter(b=>remaining['minecraft:blaze_rod']||remaining['minecraft:nether_wart']?fortress.has(name(b)):remaining['minecraft:ender_pearl']?name(b)==='warped_nylium':false).sort((a,b)=>distance(a.position,o.self.position)-distance(b.position,o.self.position)).find(b=>distance(b.position,o.self.position)>6);
     if(preferred){

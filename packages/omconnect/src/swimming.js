@@ -1,8 +1,10 @@
 import { OMVectorize, traceVolume } from './vectorize.js';
 import { fluidAt } from './environment.js';
+import {swimSurface} from './surface-crossing.js';
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
 export async function executeSwim(c,args,signal){
   const goal=args.position || {x:args.x,y:args.y,z:args.z};
+  if(args.surface===true)return swimSurface(c,goal,signal,args.dive===true);
   const air=c.selfMetadata.air_supply ?? 300;
   const vector=new OMVectorize({getBlock:p=>c.world.blockAt(p),getRevision:()=>c.world.revision});
   const plan=await vector.planAsync({start:c.state.position,goal,airTicks:Math.max(0,Math.min(300,Number(air))),maxDistance:args.maxDistance??64,maxNodes:args.maxNodes??6000,signal});

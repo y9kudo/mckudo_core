@@ -73,6 +73,7 @@ export declare class OMProtection {
   remove(id:string):boolean;
   remember(dimension:string,position:Position,block:NavigationBlock & {stateId?:number}):void;
   forget(dimension:string,position:Position):void;
+  owns(dimension:string,position:Position,block:NavigationBlock & {stateId?:number}):boolean;
   observeBlockChange(dimension:string,position:Position,previous:(NavigationBlock & {stateId?:number;getProperties?():Record<string,unknown>})|null,current:(NavigationBlock & {stateId?:number;getProperties?():Record<string,unknown>})|null):void;
   exportMemory():PlacementOwnershipMemory;
   restoreMemory(memory:PlacementOwnershipMemory):void;

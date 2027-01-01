@@ -1,13 +1,28 @@
+import {maximumDurability} from './durability.js';
+
+// Damage moved from the slot's NBT compound to a data component.
+export function itemDamage(item) {
+  const damage=item?.raw?.components?.find(c=>c.type==='damage')?.data??
+    item?.raw?.nbtData?.value?.Damage?.value??0;
+  return Number.isSafeInteger(damage)&&damage>0?damage:0;
+}
+
 export function remainingDurability(item, registry) {
-  const maximum = registry.items[item?.type]?.maxDurability;
+  const custom=item?.raw?.components?.find(c=>c.type==='max_damage')?.data;
+  const maximum=Number.isSafeInteger(custom)&&custom>0?custom:maximumDurability(registry.items[item?.type],registry);
   if (!maximum) return Infinity;
-  const damage = item.raw?.components?.find(c => c.type === 'damage')?.data ?? 0;
-  return maximum - damage;
+  return maximum - itemDamage(item);
+}
+// Harvest restrictions such as incorrect_for_wooden_tool contain tool
+// names, but are never evidence that a block is made of wood.
+function miningMaterials(block){
+  if(block.material==='plant'&&['coarse_dirt','podzol'].includes(block.name))return ['dirt'];
+  return String(block.material||'').split(';').filter(s=>s&&!s.startsWith('incorrect_for_'));
 }
 export function miningTime(registry, block, item, { onGround = true } = {}) {
   if (!block.diggable || block.hardness < 0) throw new Error("This block cannot be mined.");
   const harvestable = !block.harvestTools || Object.hasOwn(block.harvestTools, item?.type);
-  const materials=(block.material||'').split(';').filter(s=>s&&!s.startsWith('incorrect_for_'));
+  const materials=miningMaterials(block);
   // Some 1.21 block entries retain only the minimum-tier restriction.
   // A positive pickaxe harvest mapping still identifies the mining family.
   if(!materials.length&&block.harvestTools&&harvestable&&
@@ -29,10 +44,12 @@ export function chooseMiningTool(registry, block, items, { held = null, onGround
   if(preservePickaxeTier!==undefined&&(!Number.isInteger(preservePickaxeTier)||preservePickaxeTier<1||preservePickaxeTier>4))throw new Error('preservePickaxeTier: 1–4.');
   const candidates = [null, ...items.filter(i => remainingDurability(i, registry) > 1 ||
     finishBasicPickaxes && expendable(i,registry))].map(item => ({ item, ...miningTime(registry, block, item, { onGround }) })).filter(t => !requireHarvest||t.harvestable);
-  const material = String(block.material || ''), blockName = String(block.name || '');
-  const family = /(?:dirt|grass|sand|gravel|clay|snow|mud|podzol|mycelium|farmland)/.test(material+';'+blockName) ? 'shovel'
+  const material = miningMaterials(block).join(';'), blockName = String(block.name || '');
+  const tagged=material.match(/(?:^|;)mineable\/(pickaxe|axe|shovel|hoe)(?:;|$)/)?.[1];
+  const family = tagged || (material==='rock'?'pickaxe':material==='wood'?'axe':
+    /(?:dirt|grass|sand|gravel|clay|snow|mud|podzol|mycelium|farmland)/.test(material+';'+blockName) ? 'shovel'
     : /(?:wood|log|stem|hyphae)/.test(material+';'+blockName) ? 'axe'
-    : /(?:mineable\/pickaxe|stone|ore|deepslate|metal|obsidian)/.test(material+';'+blockName) ? 'pickaxe' : null;
+    : /(?:stone|ore|deepslate|metal|obsidian)/.test(material+';'+blockName) ? 'pickaxe' : null);
   // A held pickaxe must not win a tie on soil: save its durability for stone.
   const suited = family ? candidates.filter(t => t.item?.name?.endsWith('_'+family)) : [];
   if (suited.length) candidates.splice(0,candidates.length,...suited);

@@ -1,4 +1,5 @@
 import { jsonCopy, object } from './config.js';
+import { maximumDurability } from '../packages/omconnect/src/durability.js';
 
 export const resourceId = name => {
   if (typeof name !== 'string') throw new Error("I need a line ID Resource.");
@@ -96,7 +97,7 @@ export function createCatalog({ version, items, blocks, recipes = [] }) {
 /** Adapter-side import: the caller supplies minecraft-data or bot.registry. No dependency in the kernel. */
 export function catalogFromMinecraftData(data, { vanillaRecipes, tags, recipeBook } = {}) {
   const itemNames = new Map(data.itemsArray.map(i => [i.id, resourceId(i.name)]));
-  const items = data.itemsArray.map(i => ({ id: resourceId(i.name), numericId: i.id, displayName: i.displayName, stackSize: i.stackSize ?? 64, maxDurability: i.maxDurability ?? null }));
+  const items = data.itemsArray.map(i => ({ id: resourceId(i.name), numericId: i.id, displayName: i.displayName, stackSize: i.stackSize ?? 64, maxDurability: maximumDurability(i,data) ?? null }));
   const blocks = data.blocksArray.map(b => ({ id: resourceId(b.name), numericId: b.id, displayName: b.displayName, hardness: b.hardness ?? null,
     diggable: b.diggable ?? false, boundingBox: b.boundingBox ?? null, drops: (b.drops || []).map(id => itemNames.get(typeof id === 'object' ? id.id : id)).filter(Boolean),
     harvestTools: Object.keys(b.harvestTools || {}).map(id => itemNames.get(Number(id))).filter(Boolean), states: b.states || [] }));

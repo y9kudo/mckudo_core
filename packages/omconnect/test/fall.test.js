@@ -11,6 +11,19 @@ test('fall estimates preserve health reserve and ordinary armor cannot remove da
   for(const name of ['lava','magma_block','water','slime_block'])assert.equal(assessFall({height:1,landing:{...stone,name}}).allowed,false);
   assert.equal(assessFall({height:1,landing:null}).allowed,false);
 });
+test('a critical health reserve does not trap a living agent on harmless downhill steps',()=>{
+  for(const health of [.5,3.9067,5.999]){
+    for(const height of [0,1,2,3]){
+      const result=assessFall({height,health,minHealthAfter:6,maxDamage:0,landing:stone});
+      assert.ok(result.allowed);
+      assert.equal(result.healthAfter,health);
+    }
+    assert.equal(assessFall({height:4,health,landing:stone}).allowed,false);
+    assert.equal(assessFall({height:1,health,landing:null}).allowed,false);
+    assert.equal(assessFall({height:1,health,landing:{...stone,name:'magma_block'}}).allowed,false);
+  }
+  assert.equal(assessFall({height:1,health:0,landing:stone}).allowed,false);
+});
 test('route accepts a survivable deep descent and rejects it at low health or unknown landing',()=>{
   const terrain=p=>p.z!==0?stone:p.y<(p.x<=0?7:1)?stone:air;
   const options={start:{x:0,y:7,z:0},goal:{x:1,y:1,z:0},getBlock:terrain,maxDrop:16,maxNodes:100};

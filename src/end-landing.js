@@ -2,6 +2,7 @@ import {isAir,isFullBlock} from './navigation.js';
 import {routeCanDig,bridgeMaterials} from '../packages/omconnect/src/movement.js';
 import {planSafeAscent} from '../packages/omconnect/src/ascent.js';
 import {editDecision} from '../packages/omconnect/src/protection.js';
+import {remainingDurability} from '../packages/omconnect/src/equipment.js';
 
 import {planIslandPearl} from '../packages/omconnect/src/fall-safety.js';
 
@@ -35,11 +36,21 @@ export function planEndLanding(client,observation){
   const directions=[[1,0],[-1,0],[0,1],[0,-1]]
     .map(([x,z])=>({x,z,advance:x*(toward.x-p.x)+z*(toward.z-p.z)}))
     .filter(d=>d.advance>0).sort((a,b)=>b.advance-a.advance);
-  const canDig=routeCanDig(client);
+  const canDig=routeCanDig(client,{requireHarvest:false});
   const terrain=(b,q)=>stone(b)&&canDig(b,q);
+  const uses=client.inventory.items().filter(i=>i.name?.endsWith('_pickaxe'))
+    .reduce((n,i)=>n+Math.max(0,remainingDurability(i,client.registry)-1),0);
+  let depth=0;
+  if(ceiling)for(let dy=2;dy<=22;dy++){
+    const b=read({...p,y:p.y+dy});
+    if(stone(b))depth=dy;
+    else if(!isAir(b)||depth&&dy>depth+2)break;
+  }
+  // Budget three cuts per stair, a change in roof height and two cages.
+  const saveTools=ceiling&&uses<=3*depth+16;
   // The outside of the island has almost no room for dodging breath.
   // Keep a roof over the approach while an inward, level tunnel has support.
-  if(Math.hypot(toward.x-p.x,toward.z-p.z)>58&&(ceiling||p.y<56)){
+  if(!saveTools&&Math.hypot(toward.x-p.x,toward.z-p.z)>58&&(ceiling||p.y<56)){
     const d=directions[0];
     const at=(n,dy=0)=>({x:p.x+n*d.x,y:p.y+dy,z:p.z+n*d.z});
     if(stone(read(at(1,-1)))&&[0,1].every(dy=>isAir(read(at(1,dy)))||terrain(read(at(1,dy)),at(1,dy)))){
@@ -61,12 +72,18 @@ export function planEndLanding(client,observation){
   }
   const ascend=()=>{
     const plan=planSafeAscent({position:p,toward,getBlock:read,canDig:terrain,maxDetour:2});
+    if(plan?.action.skill==='dig')plan.action.args.dropRequired=false;
     return plan?step(plan.action,'Climb toward open ground through verified End stone.'):null;
   };
   const wall=directions.some(d=>d.advance>=8&&[0,1].some(dy=>stone(read({x:p.x+d.x,y:p.y+dy,z:p.z+d.z}))));
   const cliff=[[1,0],[-1,0],[0,1],[0,-1]].map(([x,z])=>read({x:p.x+x,y:p.y,z:p.z+z}));
   const corner=cliff.some(b=>b?.name==='obsidian')&&cliff.filter(b=>isFullBlock(b)).length>=2;
-  if(ceiling||wall||corner)return ascend();
+  if(ceiling||wall||corner){
+    const climb=ascend();
+    if(climb)return climb;
+    // The island can hang above the arrival platform without touching
+    // its rim. A failed climb still leaves a two-block-high bridge lane.
+  }
   if(stone(support))return null;
   const stock=bridgeMaterials(client.registry,client.inventory.items(),{
     blockAtState:id=>client.world.Block.fromStateId(id,0),reserve:client.options?.bridgeReserve??0,

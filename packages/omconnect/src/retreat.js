@@ -1,4 +1,32 @@
 import {isAir,isFullBlock,isHazard} from './navigation.js';
+import {traceVisibility} from './visibility.js';
+
+const ranged=e=>e?.kind!=='player'&&['pillager','skeleton','stray','bogged'].includes(e?.name)&&
+  e.position&&[e.position.x,e.position.y,e.position.z].every(n=>Number.isFinite(n)&&Math.abs(n)<30000000);
+const gap=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y,p.z-q.z);
+
+// A nearby corner can break a volley sooner than a long retreat. Require
+// known obstructions at torso and eye level for every visible shooter.
+export function coveredRetreatGoals({position,threat,entities,candidates,getBlock}){
+  if(!ranged(threat))return [];
+  const eye={...position,y:position.y+1.62};
+  const blocked=(origin,target)=>traceVisibility({origin,target,getBlock,maxDistance:32}).reason==='blocked';
+  const origin=e=>({...e.position,y:e.position.y+1.5});
+  const sources=[origin(threat)];
+  for(const e of entities){
+    if(!ranged(e)||String(e.id)===String(threat.id)||gap(position,e.position)>20)continue;
+    const at=origin(e);
+    if(blocked(at,eye))continue;
+    if(sources.length>=5)return [];
+    sources.push(at);
+  }
+  const goals=[];
+  for(const p of candidates){
+    const q={x:p.x+.5,y:p.y+1.62,z:p.z+.5};
+    if(sources.every(from=>gap(from,q)>=8&&blocked(from,q)&&blocked(from,{...q,y:p.y+.85})))goals.push(p);
+  }
+  return goals;
+}
 
 /** A single short terrain opening, never an unbounded tunnel under hostile fire. */
 export function planRetreatExcavation({position,from,getBlock,canDig,miningMs,maxMiningMs=900}) {

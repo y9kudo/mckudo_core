@@ -1,13 +1,14 @@
 import {isAir,isFullBlock} from './navigation.js';
 import {traceProjectile} from './projectiles.js';
 import {endermanGazeRisk} from './enderman-gaze.js';
+import {fluidAt} from './environment.js';
 
 const cell=p=>({x:Math.floor(p.x),y:Math.floor(p.y),z:Math.floor(p.z)});
 const degrees=Math.PI/180;
 const pearlProfile={speed:1.5,gravity:.03,drag:.99,waterDrag:.8};
 
 /** Forward-only estimate. A missing chunk is not evidence of solid ground. */
-export function predictFallLanding(state,getBlock,{maxTicks=45}={}){
+function predictContact(state,getBlock,{maxTicks=45}={}){
   if(!state?.position||!state.velocity||typeof getBlock!=='function')return null;
   let p={...state.position},v={...state.velocity};
   for(let tick=1;tick<=maxTicks;tick++){
@@ -16,8 +17,13 @@ export function predictFallLanding(state,getBlock,{maxTicks=45}={}){
       const foot=cell(next);
       for(let y=Math.floor(p.y);y>=Math.floor(next.y)-1;y--){
         const surfaceY=y+1,below={x:foot.x,y,z:foot.z};
-        if(p.y<surfaceY-.01||next.y>surfaceY+.01)continue;
+        if(next.y>surfaceY+.01)continue;
         const support=getBlock(below);
+        // Water can catch the feet even when a bob at the shore starts
+        // below the block top, in the thin air above the liquid.
+        const fluid=fluidAt(support);
+        if(fluid?.kind==='water'&&!isFullBlock(support)&&next.y<=y+fluid.height)return {water:true};
+        if(p.y<surfaceY-.01)continue;
         if(isFullBlock(support)&&isAir(getBlock({...below,y:y+1}))&&isAir(getBlock({...below,y:y+2})))
           return {ticks:tick,position:{x:next.x,y:surfaceY,z:next.z},support:below,block:support,height:state.position.y-surfaceY};
       }
@@ -26,6 +32,11 @@ export function predictFallLanding(state,getBlock,{maxTicks=45}={}){
     if(p.y<0)break;
   }
   return null;
+}
+
+export function predictFallLanding(state,getBlock,options){
+  const contact=predictContact(state,getBlock,options);
+  return contact?.water?null:contact;
 }
 
 const safeLanding=(hit,getBlock)=>{
@@ -80,6 +91,9 @@ export function planIslandPearl(state,getBlock,entities=[]){
 export function planPearlEscape(state,getBlock,{endermen=[],maxTicks=36}={}){
   if(!Array.isArray(endermen))endermen=[...endermen];
   if(!state?.position||!state.velocity||typeof getBlock!=='function')return null;
+  // A teleport can cause five points of fall damage. Do not assume
+  // protection enchantments or an absorption effect will cover it.
+  if(state.health!=null&&!(state.health>5))return null;
   const origin={...state.position,y:state.position.y+1.52},candidates=[];
   const inherited={x:state.velocity.x||0,y:state.onGround?0:state.velocity.y||0,z:state.velocity.z||0};
   for(let yaw=-180;yaw<180;yaw+=15)for(const pitch of [12,25,38,50,62,73,82]){
@@ -100,7 +114,10 @@ export function decideFallRescue(state,getBlock,inventory,{highestY=state?.posit
   // A ladder's normal downward speed is 0.15 blocks/tick. The next physics
   // tick can report -0.225 just as the player enters it; this is not a fall.
   if(state.environment?.contacts?.some(name=>['ladder','vine','scaffolding'].includes(name)))return null;
-  const landing=predictFallLanding(state,getBlock),height=landing?Math.max(highestY-state.position.y+landing.height,landing.height):Infinity;
+  if(state.environment?.medium==='water')return null;
+  const landing=predictContact(state,getBlock);
+  if(landing?.water)return null;
+  const height=landing?Math.max(highestY-state.position.y+landing.height,landing.height):Infinity;
   const lateralSpeed=Math.hypot(state.velocity.x||0,state.velocity.z||0);
   if(landing&&height>8&&state.dimension==='minecraft:the_end'&&lateralSpeed>.7&&(inventory?.ender_pearl||0)>0){
     const plan=planPearlEscape(state,getBlock,{endermen});

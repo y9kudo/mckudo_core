@@ -63,6 +63,45 @@ test('landing commits short spans only toward an observed island with enough blo
   assert.equal(planEndLanding(c,o),null);
 });
 
+test('a suspended End overhang allows a checked bridge beneath it when there is no climb on the platform',()=>{
+  const {c,o}=setup();
+  const obsidian={...stone,name:'obsidian'};
+  c.state.position=o.self.position={x:98.66,y:49,z:.5};
+  o.entities=[{name:'ender_dragon',id:'7',position:{x:26,y:88,z:18},phase:0}];
+  c.inventory.items=()=>[{name:'cobblestone',count:64,slot:36},{name:'stone_pickaxe',count:1,slot:37}];
+  const read=p=>p.y===48&&p.x>=98&&p.x<=102&&Math.abs(p.z)<=2?obsidian:
+    p.x<=85&&p.y<=51||p.y===52&&p.x>=94&&Math.abs(p.z)<4?stone:air;
+  c.world.blockAt=read;
+  const next=planEndLanding(c,o)?.action;
+  assert.equal(next?.skill,'navigate');
+  assert.deepEqual([next.args.x,next.args.y,next.args.z,next.args.bridge],[94,49,0,true]);
+  c.world.blockAt=p=>p.x===92?null:read(p);
+  assert.equal(planEndLanding(c,o),null);
+  c.world.blockAt=p=>p.x===92&&p.y===50?{name:'lava'}:read(p);
+  assert.equal(planEndLanding(c,o),null);
+  c.world.blockAt=read;
+  c.inventory.items=()=>[{name:'cobblestone',count:11,slot:36}];
+  assert.equal(planEndLanding(c,o),null);
+});
+
+test('a tunnel switches to a supported climb before consuming the picks needed for the roof',()=>{
+  const {c,o}=setup();
+  c.state.position=o.self.position={x:78.5,y:50,z:.5};
+  o.entities=[{...crystal,position:{x:.5,y:80,z:.5}}];
+  const id=c.registry.itemsByName.stone_pickaxe.id;
+  const tool=damage=>({name:'stone_pickaxe',type:id,count:1,slot:36,raw:{components:[{type:'damage',data:damage}]}});
+  c.world.blockAt=p=>p.y>56||p.x>=78&&p.z===0&&[50,51].includes(p.y)?air:stone;
+  c.inventory.items=()=>[tool(5)];
+  assert.equal(planEndLanding(c,o).action.args.x,77);
+  c.inventory.items=()=>[tool(110)];
+  for(const worn of [true,false]){
+    if(!worn)c.inventory.items=()=>[];
+    const next=planEndLanding(c,o)?.action;
+    assert.equal(next?.skill,'dig');
+    assert.deepEqual([next.args.x,next.args.y,next.args.z,next.args.dropRequired],[78,52,0,false]);
+  }
+});
+
 test('island pearls require a wide, confirmed landing area and a reserve',()=>{
   const {c,o}=setup();
   c.entities.set(9,crystal);
@@ -115,6 +154,35 @@ test('a canopy descent needs known support and never digs under the miner',()=>{
   assert.equal(dig.skill,'dig');
   assert.equal(dig.args.x,1);
   assert.equal(attempt(boxed,()=>false),null);
+});
+
+test('a miner boxed on a trunk clears the entire leafy edge above a verified landing before stepping off',()=>{
+  const stem={...stone,name:'oak_log'},leaves={...stone,name:'oak_leaves'};
+  const removed=new Set();
+  let ground={...stone,name:'grass_block'};
+  const getBlock=q=>{
+    if(q.x===0&&q.z===0)return q.y<82?stem:air;
+    if(q.x!==1||q.z!==0)return null;
+    if(q.y===79)return ground;
+    return (q.y===83||q.y===82)&&!removed.has(q.y)?leaves:air;
+  };
+  const step=(canDig=()=>true,occupied=()=>false)=>planCanopyExit({
+    position:{x:.5,y:82,z:.5},getBlock,occupied,blocked:()=>false,canDig});
+  assert.equal(step(q=>q.y!==82),null,'a protected lower leaf must block the entire plan');
+  assert.equal(step(()=>true,q=>q.y===80),null,'landing occupied');
+  ground={name:'lava'};
+  assert.equal(step(),null);
+  ground={...stone,name:'grass_block'};
+  for(const y of [83,82]){
+    const a=step();
+    assert.equal(a?.skill,'dig');
+    assert.deepEqual([a.args.x,a.args.y,a.args.z],[1,y,0]);
+    removed.add(y);
+  }
+  const move=step();
+  assert.equal(move.skill,'navigate');
+  assert.equal(move.args.y,80);
+  assert.equal(move.args.excavate,false);
 });
 
 test('terrain by a confirmed End causeway remains accessible, changed and foreign anchors remain protected',()=>{
@@ -200,6 +268,93 @@ test('mining spoil decisions preserve reserves, named blocks and expedition targ
   inventory.slots[9].raw.components=[{type:'custom_name'}];
   assert.equal(decide(),null);
   assert.equal(decide({'minecraft:diamond':1}),null);
+});
+
+test('a sealed shelter cannot release a stack beyond immediate pickup range',()=>{
+  const client=createOMConnect();
+  client.state.onGround=true;
+  const o={dimension:'minecraft:overworld',self:{health:20,position:{x:.5,y:60,z:.5}}};
+  for(let slot=9;slot<43;slot++){
+    const name=slot<13?'cobblestone':'diamond';
+    client.inventory.slots[slot]={name,item:'minecraft:'+name,count:64,slot,raw:{components:[]}};
+  }
+  let now=0,open=false;
+  client.world.blockAt=p=>p.y>=60&&p.y<62&&p.z===0&&(p.x===0||open&&p.x===1)?
+    {name:'air',shapes:[],boundingBox:'empty'}:{name:'dirt',boundingBox:'block',shapes:[[0,0,0,1,1,1]]};
+  const policy=createMiningSpoilReactor({client,clock:()=>now,survey:true});
+  for(let i=0;i<5;i++){
+    assert.equal(policy.react(o).action,null);
+    now+=31000;
+  }
+  open=true;
+  assert.equal(policy.react(o).action?.skill,'drop','sorting resumes without an extra cooldown');
+});
+
+test('recovered spoil in a narrow shaft does not monopolize the next sorting decisions',()=>{
+  const client=createOMConnect();
+  client.state.onGround=true;
+  for(let slot=9;slot<45;slot++){
+    const name=['dirt','dirt','granite'][slot-9]??'diamond';
+    client.inventory.slots[slot]={name,item:'minecraft:'+name,count:slot===10?4:slot===11?1:64,slot,raw:{components:[]}};
+  }
+  let now=0;
+  const o={dimension:'minecraft:overworld',self:{health:20,position:{x:1,y:60,z:3}}};
+  const policy=createMiningSpoilReactor({client,clock:()=>now});
+  assert.equal(policy.react(o).action.args.item,'minecraft:dirt');
+  now+=3000;
+  o.self.position.z--;
+  assert.equal(policy.react(o).action.args.item,'minecraft:granite');
+  now+=3000;
+  assert.equal(policy.react(o).action,null);
+  o.self.position.z+=7;
+  assert.equal(policy.react(o).action.args.item,'minecraft:dirt');
+  now+=31000;
+  assert.equal(policy.react(o).action.args.item,'minecraft:dirt');
+});
+
+test('an active stair mine batches fresh stone instead of dropping each extra block',()=>{
+  const client=createOMConnect();
+  client.state.onGround=true;
+  for(let slot=9;slot<43;slot++){
+    const name=slot<=12?'cobblestone':'diamond';
+    client.inventory.slots[slot]={name,item:'minecraft:'+name,count:slot===12?1:64,slot,raw:{components:[]}};
+  }
+  let now=0;
+  const o={dimension:'minecraft:overworld',self:{health:20,position:{x:1,y:60,z:3}}};
+  const policy=createMiningSpoilReactor({client,clock:()=>now});
+  assert.equal(policy.react(o).action,null);
+  client.inventory.slots[12].count=16;
+  assert.equal(policy.react(o).action.args.count,64);
+  now+=4000;
+  client.inventory.slots[12].count=18;
+  o.self.position.y++;
+  assert.equal(policy.react(o).action,null,'pickup and two new blocks should not trigger a loop');
+  client.inventory.slots[43]={...client.inventory.slots[42],slot:43};
+  client.inventory.slots[12].count=3;
+  assert.equal(policy.react(o).action.args.count,3,'leave room for a critical pickup');
+});
+
+test('a packed survey can replace spare earth or deepslate with a confirmed cobblestone reserve',()=>{
+  const client=createOMConnect();
+  client.state.onGround=true;
+  for(let slot=9;slot<45;slot++){
+    const name=slot<=11?'cobblestone':slot===12?'dirt':slot===13?'cobbled_deepslate':'diamond';
+    client.inventory.slots[slot]={name,item:'minecraft:'+name,count:slot===11?16:64,slot,raw:{components:[]}};
+  }
+  const o={dimension:'minecraft:overworld',self:{health:20}};
+  const decide=(survey=true,targets={})=>createMiningSpoilReactor({client,survey,targets}).react(o).action;
+  assert.equal(decide(false),null);
+  assert.deepEqual(decide().args,{item:'minecraft:dirt',count:64,keep:0,spoilSlot:12});
+  assert.equal(decide(true,{'minecraft:dirt':2}).args.item,'minecraft:cobbled_deepslate');
+  assert.equal(decide(true,{'minecraft:dirt':2,'minecraft:cobbled_deepslate':1}),null);
+  client.inventory.slots[11].count=15;
+  assert.equal(decide(),null);
+  client.inventory.slots[11].count=16;
+  client.inventory.slots[9].raw.components.push({type:'custom_name'});
+  assert.equal(decide(),null);
+  client.inventory.slots[9].raw.components=[];
+  for(let i=34;i<37;i++)client.inventory.slots[i]=null;
+  assert.equal(decide(),null);
 });
 
 test('survey sorting only sets down a whole stack of snowballs above the requested reserve',()=>{

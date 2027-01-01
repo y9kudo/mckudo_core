@@ -9,6 +9,7 @@ import { itemValue, proposeTrade, survivalReserves } from '../src/item-value.js'
 import { matches } from '../src/conditions.js';
 import {OMProtection} from '../packages/omconnect/index.js';
 import {createBlockTaxonomy} from '../src/taxonomy.js';
+import {activePortalExpeditionScenario} from '../src/expedition.js';
 
 const registry = minecraftData('1.21.1'), catalog = catalogFromMinecraftData(registry);
 
@@ -75,6 +76,42 @@ test('a workstation high above the cave does not bypass local crafting prerequis
   const result=r.react(observation({'minecraft:cobblestone':3,'minecraft:stick':2},[{name:rid('crafting_table'),position:{x:2,y:85,z:0}}]));
   assert.notEqual(result.action?.args.item,rid('stone_pickaxe'));
   assert.ok(r.snapshot().plan.some(step=>step.item===rid('crafting_table')));
+});
+
+test('stocking an expedition makes woodcutting and earthwork tools before a large harvest',()=>{
+  const targets=activePortalExpeditionScenario({visitNether:true}).steps[0].targets;
+  const r=createSurvivalReactor({catalog,targets,exploration:false});
+  const o=observation({'minecraft:stone_sword':1,'minecraft:stone_pickaxe':1,'minecraft:furnace':1,
+    'minecraft:crafting_table':1,'minecraft:cobblestone':4,'minecraft:stick':4},[
+    {name:rid('oak_log'),position:{x:1,y:64,z:0}},
+    {name:rid('crafting_table'),position:{x:-1,y:64,z:0}}]);
+  for(const [tool,cost] of [['stone_axe',3],['stone_shovel',1]]){
+    const a=r.react(o).action;
+    assert.equal(a.skill,'craft');
+    assert.equal(a.args.item,rid(tool));
+    o.inventory[rid(tool)]=1;
+    o.inventory[rid('stick')]-=2;
+    o.inventory[rid('cobblestone')]-=cost;
+  }
+  assert.equal(r.react(o).action.args.block,rid('oak_log'));
+});
+
+test('finish an exposed trunk overhead instead of leaving it for a distant tree',()=>{
+  const trunk={x:0,y:68,z:0},distant={x:6,y:64,z:0};
+  const world={blockAt:q=>{
+    const name=[trunk,distant].some(t=>key(q)===key(t))?'birch_log':
+      q.y>=68?'birch_leaves':q.y<64?'stone':'air';
+    return {...block(name,q),boundingBox:name==='air'?'empty':'block',shapes:name==='air'?[]:[[0,0,0,1,1,1]]};
+  }};
+  const o=observation({},[distant,trunk].map(position=>({name:rid('birch_log'),position})));
+  o.self.position={x:.5,y:64,z:.5};
+  const client={registry,world};
+  const select=()=>createSurvivalReactor({catalog,client,targets:{'#logs':2}}).react(o).action;
+  const a=select();
+  assert.equal(a.skill,'dig');
+  assert.equal(key(a.args),key(trunk));
+  client.protection=new OMProtection({regions:[{id:'canopy',dimension:o.dimension,min:trunk,max:trunk}]});
+  assert.notEqual(key(select().args),key(trunk));
 });
 
 test('a leaf-covered birch trunk opens a reachable leaf face before mining the log',()=>{

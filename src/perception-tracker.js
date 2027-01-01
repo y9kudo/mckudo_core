@@ -8,8 +8,8 @@ export function semanticCategories(name) {
   if(/^deepslate_.*_ore$/.test(n))out.push('deepslate_ores');
   if(/(?:chest|barrel|shulker_box)$/.test(n))out.push('storage');
   if(/^(crafting_table|furnace|smoker|blast_furnace|brewing_stand|smithing_table)$/.test(n))out.push('workstation');
-  if(/^(water|lava|fire|soul_fire|magma_block|cactus|sweet_berry_bush|powder_snow)$/.test(n))out.push('hazard');
-  if(['arrow','spectral_arrow','trident','small_fireball','fireball'].includes(n))out.push('projectile');
+  if(/^(water|lava|fire|soul_fire|magma_block|cactus|sweet_berry_bush|powder_snow|area_effect_cloud)$/.test(n))out.push('hazard');
+  if(['arrow','spectral_arrow','trident','small_fireball','fireball','dragon_fireball'].includes(n))out.push('projectile');
   if(n==='player')out.push('player');
   if(n==='item')out.push('drop');
   return out.length?out:['other'];

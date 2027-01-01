@@ -11,7 +11,7 @@ const walk=p=>({skill:'navigate',args:{...p,range:0,bridge:false,excavate:false,
 /** Search a small connected patch of terrain, then evaluate work on its
  * boundary. Return a single action: movement is still checked by OMConnect.
  * No subsequent step can rely on an edit that has not happened. */
-export function planTerrainAdvance({start,goal,getBlock,vertical=false,canDig=()=>false,
+export function planTerrainAdvance({start,goal,getBlock,vertical=false,allowDeepStep=false,canDig=()=>false,
   block,canPlace=()=>false,occupied=()=>false,avoid=()=>0,blocked=()=>false}) {
   const cache=new Map();
   const read=p=>{
@@ -70,20 +70,34 @@ export function planTerrainAdvance({start,goal,getBlock,vertical=false,canDig=()
   // Prefer a substantial verifiable walk to a speculative excavation.
   if((best?.score??0)>=5)return best.action;
   for(const {from,side,n} of edge.values()){
-    for(const dy of vertical&&start.y>goal.y?[-1,0,1]:[0,1,-1]){
+    // Once a skylight opens, a level advance and a step up can cost
+    // exactly the same. Keep the solid foothold and finish climbing.
+    const rise=!vertical&&clear(above(from,2))&&supported(above(side,1));
+    // Only spend a second level when a one-step staircase would overshoot
+    // the goal horizontally. A return trip may need another block.
+    const deep=allowDeepStep&&vertical&&from.y-goal.y>=2&&
+      from.y-goal.y>Math.abs(goal.x-from.x)+Math.abs(goal.z-from.z);
+    for(const dy of deep?[-2,-1,0,1]:vertical&&start.y>goal.y?[-1,0,1]:rise?[1,0,-1]:[0,1,-1]){
       const next=above(side,dy);
       if(gain(next)<=0||occupied(next))continue;
       const base=above(next,-1),place=!supported(next);
       if(place&&(!block||dy<0||!clear(base)||!canPlace(base)))continue;
       if(place&&![above(base,-1),...sides(base)].some(q=>isFullBlock(read(q))))continue;
-      const cells=dy===1?[above(from,2),above(next,1),next]:[above(side,1),side,...(dy<0?[next]:[])];
+      if(dy===-2&&(!isFullBlock(read(base))||occupied(above(side,-1))||occupied(side)))continue;
+      const cells=dy===1?[above(from,2),above(next,1),next]:
+        [above(side,1),side,...(dy===-2?[above(side,-1),next]:dy<0?[next]:[])];
       const dig=cells.filter(q=>!clear(q));
       if(!dig.length&&!place||!dig.every(mayDig))continue;
       const p=dig[0];
       const action=p?{skill:'dig',args:{...p,block:'minecraft:'+read(p).name.replace(/^minecraft:/,''),dropRequired:false}}:
         {skill:'place',args:{...base,block}};
       if(blocked(action))continue;
-      offer(next,n+1,n?walk(from):action,.095*dig.length+(place?.15:0)+(n?.22:0));
+      // Moving onto the next intact tread before finishing a descending
+      // cut loses that opportunity: the tread becomes our own support.
+      // Charge a full step for that approach while the goal is below.
+      const shortDrop=deep&&from.y===start.y-1;
+      const approach=n?(shortDrop?1+weight:vertical&&goal.y<start.y&&from.y>=start.y?1:.22):0;
+      offer(next,n+1,n?walk(from):action,.095*dig.length+(place?.15:0)+approach);
     }
   }
   return best?.action??null;

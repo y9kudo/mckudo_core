@@ -41,6 +41,10 @@ export class OMProtection {
     this.#revision++;
   }
   forget(dimension, position) { if (this.#own.delete(key(dimension, cell(position)))) this.#revision++; }
+  owns(dimension,position,block){
+    const own=this.#own.get(key(dimension,cell(position)));
+    return !!own&&own.name===name(block)&&(own.stateId===undefined||own.stateId===block?.stateId);
+  }
   observeBlockChange(dimension,position,previous,current){
     const own=this.#own.get(key(dimension,cell(position)));if(!own)return;
     const sameName=own.name===name(previous)&&own.name===name(current);

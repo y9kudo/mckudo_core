@@ -1,5 +1,5 @@
 import {assessFall} from './fall.js';
-import {soulSandOffset} from './ground-height.js';
+import {bedOffset,soulSandOffset,stairRise,stairEdge} from './ground-height.js';
 import { navigationScheduler } from './scheduler.js';
 import { blockEvidenceValue, OMActionError } from './failures.js';
 import {volumeClearance} from './traversal.js';
@@ -55,7 +55,8 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
   const head={...start,y:start.y+1},base={...start,y:start.y-1};
   const matches=(p,name)=>{const b=read(p),id=b?.name||b?.id;return id===name||id==='minecraft:'+name;};
   const arrival=matches(start,'nether_portal')&&matches(head,'nether_portal')&&matches(base,'obsidian');
-  if ((!arrival&&(!air(start)||!air(head))) || !(isFullBlock(read(base))||soulSandOffset(read(base))) || !volumeClearance({position:{x:start.x+.5,y:start.y,z:start.z+.5},getBlock:read}).clear) return {
+  const fromBed=bedOffset(read(base));
+  if ((!arrival&&(!air(start)||!air(head))) || !(isFullBlock(read(base))||soulSandOffset(read(base))||fromBed||stairRise(read(base))) || !volumeClearance({position:{x:start.x+.5,y:start.y,z:start.z+.5},getBlock:read}).clear) return {
     status: 'blocked', reason: "Start cell is not confirmed clear and supported.", steps: [], visited: 0, unknown: [...unknown.values()],
     failure: { code: 'START_UNSUPPORTED', evidence: { complete: unknown.size === 0,
       facts: { position: key(start), navigationMode: 'ground', ...Object.fromEntries([...cache].map(([cell, block]) => ['block:' + cell, blockEvidenceValue(block)])) } } }
@@ -109,6 +110,8 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
     for (const [dx, dz] of directions) for (const dy of dx && dz ? [0] : heights) {
       changes = node.edits; copied = false; excavated = node.excavated;
       const p = { x: node.p.x + dx, y: node.p.y + dy, z: node.p.z + dz };
+      // A bed is a possible spawn surface, never a general route floor.
+      if(fromBed&&node===first&&(dy>0||dy< -1||dx&&dz||!isFullBlock(read({...p,y:p.y-1}))))continue;
       // Drops are ordered shallowest first. Every deeper landing needs this
       // same shaft, and only the single-step descent may excavate it.
       if (dy < -1 && !air({ ...p, y: p.y + 1 })) break;
@@ -129,7 +132,10 @@ function* routeSearch({ start, goal, goals, getBlock, occupied = () => false, ed
       }
       if (!safe) continue;
       const offset=soulSandOffset(read(floor));
-      if (!isFullBlock(read(floor))&&!offset) {
+      const fromGround=read({...node.p,y:node.p.y-1}),ground=read(floor);
+      if((fromGround?.name?.endsWith('_stairs')||ground?.name?.endsWith('_stairs'))&&
+        (!stairEdge(fromGround,ground,dx,dy,dz)||!isFullBlock(ground)&&!stairRise(ground)))continue;
+      if (!isFullBlock(ground)&&!offset&&!stairRise(ground)) {
         if (dy !== 0 || !isAir(read(floor)) || used >= bridgeBudget || !canPlace(floor)) continue;
         steps.push({ kind: 'bridge', position: floor, block: bridgeBlock }); used++; cost += 8;
         change(floor,{name:bridgeBlock,boundingBox:'block',shapes:[[0,0,0,1,1,1]],diggable:false});

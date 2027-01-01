@@ -71,3 +71,56 @@ test('a failed pickup approach tries a different reachable position instead of r
   }});
   assert.equal(result.serverConfirmed,true);assert.equal(attempts.length,2);
 });
+
+test('a drop under the player gets time to arrive before any new walk',async()=>{
+  const {c,give,args}=fixture();
+  c.entities.get(2).position={x:.65,y:1.06,z:.35};
+  c.state.onGround=true;
+  let attempts=0;
+  const task=executeCollect(c,{...args,timeoutMs:1500},AbortSignal.timeout(2500),{navigate:async()=>{attempts++;}});
+  setTimeout(give,90);
+  assert.equal((await task).serverConfirmed,true);
+  assert.equal(attempts,0);
+  assert.equal(c.listenerCount('inventory'),0);
+});
+
+test('unrelated world revisions and moving between stands do not restart a failed pickup circuit',async()=>{
+  const {c,args}=fixture(),visited=[];
+  const read=c.world.blockAt;
+  c.world.revision=0;
+  c.state.onGround=true;
+  c.world.blockAt=p=>p.z===0&&p.x<=2?read(p):null;
+  const task=executeCollect(c,{...args,timeoutMs:4500},AbortSignal.timeout(3500),{navigate:async(_,target)=>{
+    visited.push(target.x);c.world.revision++;
+    c.state.position={x:target.x+.5,y:target.y,z:target.z+.5};
+    throw new Error('The item is not here');
+  }});
+  await assert.rejects(task,/approaches exhausted/);
+  assert.deepEqual([...visited].sort(),[1,2]);
+  assert.equal(c.listenerCount('inventory'),0);
+});
+
+test('an unreachable drop gets one shared search across all known pickup stands',async()=>{
+  const {c,args}=fixture(),read=c.world.blockAt;
+  c.state.onGround=true;
+  c.entities.get(2).position.x=4.5;
+  c.world.blockAt=p=>Math.abs(p.z)<=2&&p.x>=0&&p.x<=5&&p.x!==2?read(p):null;
+  let views=0;
+  c.world.createReadView=()=>{views++;return {blockAt:c.world.blockAt,isCurrent:()=>true};};
+  await assert.rejects(executeCollect(c,{...args,timeoutMs:2200},AbortSignal.timeout(3000),{navigate:assert.fail}),/approaches exhausted/);
+  assert.equal(views,1);
+});
+
+test('a drop rolling to a new cell during path search invalidates the old approach',async()=>{
+  const {c,args,give}=fixture(),calls=[];
+  c.world.createReadView=()=>{
+    c.entities.get(2).position.x=5.5;
+    return {blockAt:c.world.blockAt,isCurrent:()=>true};
+  };
+  const status=await executeCollect(c,args,new AbortController().signal,{navigate:async(_,target)=>{
+    calls.push(target.x);give();
+  }});
+  assert.equal(status.serverConfirmed,true);
+  assert.equal(calls.length,1);
+  assert.ok(calls[0]>=4);
+});

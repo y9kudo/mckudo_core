@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createScenario,createCatalog} from '../overmindmc.js';
 import {findPortalSite} from '../src/portal-site.js';
+import {createTerrainTraveller} from '../src/terrain-traveller.js';
 
 const catalog=createCatalog({version:'test',items:[],blocks:[],recipes:[]});
 const floor={name:'stone',boundingBox:'block',shapes:[[0,0,0,1,1,1]]};
@@ -59,6 +60,39 @@ test('explicit frame placement keeps the requested origin and axis',()=>{
   assert.deepEqual(c.reactor.react(observation).action.args,{x:2,y:77,z:4,block:'minecraft:cobblestone'});
 });
 
+test('a low mining tunnel with no portal footprint triggers a protected climb until there is room',()=>{
+  const stone={...floor,diggable:true,hardness:1.5};
+  const mined=new Set(),key=p=>[p.x,p.y,p.z].join('/');
+  const read=p=>p.y>73||mined.has(key(p))||p.x===1&&p.z>=-2&&p.z<=2&&[69,70].includes(p.y)?air:stone;
+  const client={state:{position,dimension:observation.dimension,onGround:true},world:{blockAt:read},
+    registry:{blocksByName:{}},inventory:{items:()=>[]}};
+  const portalTraveller=createTerrainTraveller({client});
+  const c=createScenario({catalog,scenario:definition,getBlock:read,portalTraveller,
+    explorationPlanner:{poll:()=>({status:'planned',target:{x:1,y:69,z:2},reason:'Walk down the tunnel.'})}});
+  const o={...observation,self:{position:{...position},health:20,food:20,onGround:true}};
+  let cuts=0;
+  for(let k=0;k<26;k++){
+    const a=c.reactor.react(o).action;
+    if(a?.skill==='place')break;
+    if(a?.skill==='dig'){
+      const p=a.args;
+      assert.equal(read(p),stone);
+      assert.ok(p.y>=o.self.position.y);
+      mined.add(key(p));
+      cuts++;
+    }else{
+      assert.equal(a?.skill,'navigate');
+      const {x,y,z}=a.args;
+      assert.equal(read({x,y,z}),air);
+      assert.equal(read({x,y:y-1,z}),stone);
+      client.state.position=o.self.position={x:x+.5,y,z:z+.5};
+    }
+    c.recordResult({outcome:'success'},a);
+  }
+  assert.ok(cuts>0,'leave a two-block tunnel without shuttling between its endpoints');
+  assert.equal(c.exportMemory().portalSites[0]?.origin.y,74);
+});
+
 test('reach a level portal work area before placing blocks across a cave wall',()=>{
   const attempts=[],outcomes=[];
   const navigationFactory=step=>{
@@ -78,6 +112,26 @@ test('reach a level portal work area before placing blocks across a cave wall',(
   const arrived={...observation,self:{position:{x:-2.5,y:67,z:1.5}}};
   assert.equal(c.reactor.react(arrived).action.skill,'place');
 });
+test('a bed placed overnight displaces only an unstarted, fully observed automatic portal site',()=>{
+  const planned={id:'gate',origin:{x:3,y:69,z:1},axis:'x',dimension:observation.dimension};
+  const memory={schemaVersion:1,definition,completed:[],portals:[],portalSites:[planned]};
+  const create=other=>createScenario({catalog,scenario:definition,memory,getBlock:p=>{
+    if(p.z===1&&p.y===69&&[3,4].includes(p.x))return {...floor,name:'white_bed'};
+    if(p.z===1&&p.y===69&&p.x===5)return other;
+    return getBlock(p);
+  }});
+  const fresh=create(air);
+  assert.equal(fresh.reactor.react(observation).action,null);
+  assert.deepEqual(fresh.exportMemory().portalSites,[]);
+  assert.equal(fresh.reactor.react(observation).action?.skill,'place');
+  assert.equal(fresh.exportMemory().portalSites[0].origin.x,-4);
+  for(const block of [null,{...floor,name:'obsidian'}]){
+    const partial=create(block);
+    assert.equal(partial.reactor.react(observation).action,null);
+    assert.deepEqual(partial.exportMemory().portalSites,[planned]);
+  }
+});
+
 test('an unreachable empty site is dropped, but a started frame cannot be abandoned on the same failure',()=>{
   const navigationFactory=step=>({snapshot:()=>({status:'blocked'}),react:()=>step.position.y===90?
     {action:{skill:'navigate',args:step.position}}:{action:null,reason:'No route.'}});

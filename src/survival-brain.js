@@ -5,6 +5,7 @@ import { planExploration } from './exploration.js';
 import { isAir, isFullBlock, isHazard } from './navigation.js';
 import { itemValue } from './item-value.js';
 import {traceVisibility} from '../packages/omconnect/src/visibility.js';
+import {fluidAt} from '../packages/omconnect/src/environment.js';
 import {JAVA_RELEASE_PROTOCOLS} from '../packages/omconnect/src/java-route.js';
 import { smeltingRecipe, fuelItems } from '../packages/omconnect/src/crafting.js';
 import { blockEvidenceValue } from '../packages/omconnect/src/failures.js';
@@ -13,6 +14,9 @@ import {clearanceCost,remainingDurability} from '../packages/omconnect/src/equip
 import {bridgeMaterials,isRouteTerrain} from '../packages/omconnect/src/movement.js';
 import {createSafeTrail,planSafeAscent} from '../packages/omconnect/src/ascent.js';
 import {planTerrainAdvance} from './terrain-advance.js';
+import {planVeinAccess} from './vein-access.js';
+import {createLavaScout} from './lava-scout.js';
+import {createTerrainTraveller,surfaceCourse} from './terrain-traveller.js';
 import {planResourcePillar,constructionSoil} from './elevated-access.js';
 import {planCanopyExit} from './canopy-exit.js';
 import {hasOpenSky} from './home-route.js';
@@ -51,8 +55,13 @@ export function createLootReactor({ radius = 24, priority = 80, retryMs = 5000, 
         if(failure.dimension!==o.dimension||distance(failure.from,o.self.position)>=3||now>failure.until+120000||drop&&(!finitePoint(drop.position)||distance(failure.origin,drop.position)>=1)){blocked.delete(id);yieldUntil=0;}
       }
       if(now<yieldUntil)return {action:null,reason:"Unaccessible lute postponed: Continue with the core task."};
+      const fighting=o.dimension==='minecraft:the_end'&&!o.endgame?.dragonDeath?.confirmed&&
+        o.entities?.some(e=>e.name==='ender_dragon'&&e.health!==0);
       const drops = (o.drops || []).filter(d => finitePoint(d.position) && typeof (d.item || d.name) === 'string' && (blocked.get(String(d.id))?.until||0)<=now)
         .map(d => ({ ...d, item: rid(d.item || d.name), distance: distance(d.position, o.self.position) }))
+        // Dragon knockback can leave a trail of Enderman drops through
+        // the breath pool. Keep the clear flank while injured.
+        .filter(d=>!fighting||o.self.health>12||!/^minecraft:(?:ender_pearl|feather|gravel|cobblestone|dirt|end_stone|bone|[a-z_]+_wool|[a-z_]+_sapling|coal|spider_eye|granite|diorite|andesite|cobbled_deepslate)$/.test(d.item))
         .filter(d=>{
           if(!peer)return true;
           const claims=peer.snapshot().claims.filter(c=>!c.release&&c.resource.startsWith(`block/${o.dimension}/`)).map(c=>{const [x,y,z]=c.resource.split('/').slice(-3).map(Number);return {...c,d:distance(d.position,{x:x+.5,y:y+.5,z:z+.5})};}).filter(c=>c.d<2).sort((a,b)=>a.d-b.d);
@@ -80,10 +89,12 @@ export function createLootReactor({ radius = 24, priority = 80, retryMs = 5000, 
 
 /** Stateful, bounded next-action policy. Inventory is always authoritative; plans never complete goals. */
 export function createSurvivalReactor({ client, peer, spatial, explorationPlanner, actionEvidence, catalog = client?.registry && catalogFromMinecraftData(client.registry,{recipeBook:client.recipeBook}), target = 'diamond_set', targets,
-  priority = 5, exploration = true, digStaircase = true, preservePickaxeTier = 2, maxMemory = 2048, maxRecipeNodes = 2000, clock = Date.now } = {}) {
+  priority = 5, exploration = true, digStaircase = true, preservePickaxeTier = 2, maxSmeltBatch = 2, coolLava=false, maxMemory = 2048, maxRecipeNodes = 2000, clock = Date.now } = {}) {
   if (!catalog || typeof catalog.recipes !== 'function') throw new Error("Survival needs a recipe catalogue.");
   if(actionEvidence && (typeof actionEvidence.record!=='function'||typeof actionEvidence.assess!=='function'))throw new Error("actionEvidence: memory with record/assess.");
   if(preservePickaxeTier!==false&&(!Number.isInteger(preservePickaxeTier)||preservePickaxeTier<1||preservePickaxeTier>4))throw new Error("preservePickaxeTier: false or 1–4.");
+  if(![1,2,3].includes(maxSmeltBatch))throw new Error('maxSmeltBatch must be 1, 2 or 3.');
+  if(typeof coolLava!=='boolean')throw new TypeError('coolLava must be a boolean.');
   if (!['diamond_set', 'iron_pickaxe', 'stone_tools', 'wood'].includes(target) || !Number.isInteger(priority) || priority < -1000 || priority > 989 || !Number.isInteger(maxMemory) || maxMemory < 32 || maxMemory > 8192 || !Number.isInteger(maxRecipeNodes) || maxRecipeNodes < 32 || maxRecipeNodes > 20000) throw new Error("Uncorrect Survival Parameters.");
   const taxonomy = createBlockTaxonomy(catalog);
   let cavePlanner=null;
@@ -116,6 +127,10 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
   if(catalog.block('minecraft:gravel')&&catalog.item('minecraft:flint'))sourcesByItem.set('minecraft:flint',[{item:'minecraft:flint',block:'minecraft:gravel',tools:[]}]);
   const memory = new Map(), failures = new Map(), unreachable = new Map(), unreachableRoutes = new Map(), visited = [], milestones = new Set();
   const recentLandings=new Map();
+  const sealedObsidian=new Map();
+  let scouting=null,scoutGoal=null,scoutAction=null;
+  const cooling=coolLava&&client?.world?createLavaScout({client,clock}):null;
+  let coolingAction=null,bucketPlan=null,retryBucketAt=0;
   const retrace=position=>(recentLandings.get(key(floor(position)))??0)>clock();
   let dimension, pendingStep = null, heading = null, selected = null, o, evaluations, estimates, claim = null, trace = [], elevation=null;
   const releaseClaim = () => { if(claim){peer?.release(claim);claim=null;} };
@@ -212,18 +227,37 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       .sort((a, b) => sourceDistance(a.position) + learnedCost({skill:'dig',args:{...a.position,block:a.block}}) - sourceDistance(b.position) - learnedCost({skill:'dig',args:{...b.position,block:b.block}})));
     return sourceCache.get(item);
   };
-  const safeDig = p => {
+  // A seam can still be harvested from a different stance. Assess the
+  // deposit separately from permission to remove a block under our feet.
+  const safeDeposit = p => {
     const b = getBlock(p); if (!b || !b.diggable || isHazard(b) || b.hardness < 0 || /^(?:sand|red_sand|.*_concrete_powder|(?:chipped_|damaged_)?anvil|pointed_dripstone)$/.test(b.name)) return false;
     if(/^(?:nether_gold_ore|gold_block|gilded_blackstone)$/.test(b.name)&&piglinAngerRisk(o.dimension,p,o.entities||[]))return false;
     if (client?.protection && !client.protection.check({operation:'dig',dimension:o.dimension,position:p,block:b,getBlock}).allowed) return false;
-    const here = floor(o.self.position); if (p.x === here.x && p.z === here.z && p.y < here.y) return false;
-    return [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => { const n = getBlock({ x: p.x + x, y: p.y + y, z: p.z + z }); return n && !isHazard(n) && !(y && /^(?:sand|red_sand|gravel|.*_concrete_powder|(?:chipped_|damaged_)?anvil|pointed_dripstone)$/.test(n.name)); });
+    if(fluidAt(b))return false;
+    if(b.name==='obsidian'){
+      const below=getBlock({...p,y:p.y-1});
+      if(!below||isHazard(below)||fluidAt(below))return false;
+    }
+    return [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].every(([x, y, z]) => {
+      const n=getBlock({x:p.x+x,y:p.y+y,z:p.z+z});
+      return n&&!isHazard(n)&&!fluidAt(n)&&!(y&&/^(?:sand|red_sand|gravel|.*_concrete_powder|(?:chipped_|damaged_)?anvil|pointed_dripstone)$/.test(n.name));
+    });
+  };
+  const safeDig = p => {
+    const here = floor(o.self.position);
+    return (p.x!==here.x||p.z!==here.z||p.y>=here.y)&&safeDeposit(p);
   };
   const sourceRank = source => {
     if (!client?.world) return 2;
     const p = source.position, eye = {...o.self.position, y:o.self.position.y + 1.62};
     const target = {x:p.x + .5, y:p.y + .5, z:p.z + .5}, d = distance(eye, target);
-    if (d > 8.5 || Math.abs(p.y - o.self.position.y) > 2 || unreachable.has(key(p)) || !safeDig(p)) return 2;
+    // A short vertical ray can reach the next log from the same footing.
+    // Keep the height limit for remote approaches and heavy mining drops.
+    const overhead=d<=4.3&&p.y>o.self.position.y&&taxonomy.has(source.block,'logs');
+    if (d > 8.5 || !overhead&&Math.abs(p.y - o.self.position.y) > 2 || unreachable.has(key(p)) || !safeDig(p)) return 2;
+    // A ray through the shared corner of solid cells cannot expose a face.
+    if((source.block===rid('obsidian')||source.block.endsWith('_ore'))&&![[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]]
+      .some(([x,y,z])=>isAir(getBlock({x:p.x+x,y:p.y+y,z:p.z+z}))))return 2;
     const ray = traceVisibility({origin:eye, target, maxDistance:8.5, getBlock:q=>key(q)===key(p)?{shapes:[]}:getBlock(q)});
     return ray.visible ? (d <= 4.3 ? 0 : 1) : 2;
   };
@@ -248,7 +282,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
   };
   // A reported ore position can be close, yet hidden behind a thin wall.
   // Open just the observed obstruction, then re-evaluate from a fresh scan.
-  function exposeNearbyOre(sources) {
+  function exposeNearbyOre(sources,{oneCut=false}={}) {
     const feet = floor(o.self.position), eye = {...o.self.position, y:o.self.position.y + 1.62};
     for (const {position:p,block} of sources.slice(0,8)) {
       if (!(block.endsWith('_ore')||block===rid('obsidian')) || p.y < feet.y || p.y > feet.y + 2 || !safeDig(p) || rid(getBlock(p).name) !== block) continue;
@@ -261,6 +295,14 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       if (q.y < feet.y || q.y > feet.y+1 || !/^(?:stone|deepslate|granite|andesite|diorite|tuff|netherrack)$/.test(wall?.name)) continue;
       if (!safeDig(q) || !isFullBlock(getBlock({...q,y:feet.y-1})) || unreachable.has(key(q))) continue;
       if (distance(eye,{x:q.x+.5,y:q.y+.5,z:q.z+.5}) > 4.3) continue;
+      if(oneCut){
+        if(occupied(q)||occupied(p)||unreachable.has(key(p)))continue;
+        const empty={shapes:[]};
+        if(!traceVisibility({origin:eye,target:{x:q.x+.5,y:q.y+.5,z:q.z+.5},maxDistance:4.3,
+          getBlock:a=>key(a)===key(q)?empty:getBlock(a)}).visible)continue;
+        if(!traceVisibility({origin:eye,target,maxDistance:4.3,
+          getBlock:a=>key(a)===key(p)||key(a)===key(q)?empty:getBlock(a)}).visible)continue;
+      }
       const step = response('dig',{...q,block:rid(wall.name),dropRequired:false},`Expose a nearby ${block} face through observed terrain.`);
       if (!blocked(step.action)) return step;
     }
@@ -272,6 +314,8 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       releaseClaim();
       failures.clear(); failedStations.clear(); craftAttempts.clear(); state.lastFailure=null;
       memory.clear(); unreachable.clear(); unreachableRoutes.clear(); recentLandings.clear(); visited.length=0;
+      sealedObsidian.clear();scouting=scoutGoal=scoutAction=null;
+      coolingAction=bucketPlan=null;retryBucketAt=0;
       trail.clear(); deadEnds.clear(); pendingRetreat=null; pendingStep=null;
       heading=null; elevation=null; dimension=o.dimension;
     }
@@ -289,8 +333,15 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     }
     for (const [id, b] of memory) { const actual = getBlock(b.position); if (actual && rid(actual.name) !== b.name) memory.delete(id); }
     const observed = [...(o.world?.sampledBlocks || [])];
-    // Stone is common and can be omitted from the adapter's expensive global resource scan.
-    if (client?.world) { const p = floor(o.self.position); for (let y = -3; y <= 2; y++) for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) { const position = { x: p.x + x, y: p.y + y, z: p.z + z }, b = getBlock(position); if (b && /^(stone|cobblestone|deepslate|cobbled_deepslate|blackstone)$/.test(b.name)) observed.push({ name: rid(b.name), position }); } }
+    // A global scan may omit common rock or predate the last water pour.
+    if (client?.world) {
+      const p=floor(o.self.position);
+      for(let y=-3;y<=2;y++)for(let x=-5;x<=5;x++)for(let z=-5;z<=5;z++){
+        const position={x:p.x+x,y:p.y+y,z:p.z+z},b=getBlock(position);
+        if(b&&(/^(stone|cobblestone|deepslate|cobbled_deepslate|blackstone)$/.test(b.name)||cooling&&b.name==='obsidian'))
+          observed.push({name:rid(b.name),position});
+      }
+    }
     for (const b of observed) if (finitePoint(b.position) && typeof b.name === 'string') { memory.delete(key(b.position)); memory.set(key(b.position), { name: rid(b.name), position: { ...b.position } }); }
     while (memory.size > maxMemory) memory.delete(memory.keys().next().value);
     const p = floor(o.self.position); if (!visited.some(v => key(v) === key(p))) { visited.push(p); if (visited.length > 512) visited.shift(); }
@@ -325,7 +376,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
 
   // Provision at the entrance, using carried materials and nearby faces only.
   // A shortage underground must not recursively launch a second mining trip.
-  function prepareDeepTrip(item) {
+  function prepareDeepTrip(item,{carriedOnly=false}={}) {
     const tools=client.registry && client.inventory?.items?.() || [];
     const healthy=pickaxes.slice(1).map(name=>{
       const worn=tools.filter(t=>{
@@ -347,12 +398,14 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       4*logs.reduce((n,id)=>n+count(o,id),0);
     const required=(station(rid('crafting_table')) || count(o,'crafting_table') ? 0 : 4) + (count(o,'stick')>=2 ? 0 : 2);
     if (wood<required) {
+      if(carriedOnly)return null;
       const visible=preferredMember(logs,true);
       return visible ? ensure(visible,count(o,visible)+1,[item]) : shortage;
     }
 
     const materials=['cobblestone','cobbled_deepslate','blackstone'].map(rid).filter(id=>catalog.item(id));
     const stone=materials.find(id=>count(o,id)>=3);
+    if(carriedOnly&&!stone)return null;
     // Keep an iron-tier pick for ore. Stone handles the bulk of the shaft.
     const spare=replaceIron || (!stone && ironAvailable && needsIron) ? 'iron_pickaxe' : 'stone_pickaxe';
     if (!stone && spare==='stone_pickaxe') {
@@ -363,6 +416,24 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     }
     const plan=ensure(spare,count(o,spare)+1,[item]);
     return plan?.action ? {...plan,reason:`Prepare a spare ${spare} before deep mining. ${plan.reason}`} : plan;
+  }
+
+  // Route to a standing position from which a dry face can be mined.
+  // In layered gravel only the top is safe. Walking horizontally at the
+  // height of the base can otherwise circle the same deposit indefinitely.
+  function localAccess(sources,accept,reason){
+    if(o.self.onGround===false)return null;
+    const start=floor(o.self.position);
+    const targets=sources.filter(s=>accept(s.block)&&distance(start,s.position)<=14&&
+      !unreachable.has(key(s.position))&&safeDeposit(s.position)&&rid(getBlock(s.position).name)===s.block);
+    if(!targets.some(s=>distance(start,s.position)<=8.5))return null;
+    const access=planVeinAccess({start,targets:targets.map(s=>s.position),getBlock,occupied,
+      canDig:p=>safeDig(p)&&!unreachable.has(key(p)),
+      avoid:p=>retrace(p)?1.5:0,
+      blocked:a=>blocked(response(a.skill,a.args,reason).action)});
+    if(!access)return null;
+    pendingStep=null;
+    return response(access.skill,access.args,reason);
   }
 
   function explore(item, preferred) {
@@ -536,12 +607,93 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
     if(target&&!hasOpenSky({position:p,getBlock,maxY:client.world.height+client.world.minY||320}))return target;
   }
 
+  function scoutObsidian(deposit=null){
+    const p=floor(o.self.position);
+    // A short dig for bucket iron can cross the surface travel threshold.
+    // Finish that local task before deciding whether to climb back out.
+    if(!deposit&&cooling){
+      const noBucket=!count(o,'bucket')&&!count(o,'water_bucket');
+      const ingots=count(o,'iron_ingot'),ore=legacyOres?'iron_ore':'raw_iron';
+      const iron=ingots+count(o,ore),progress=iron*4+ingots,now=clock();
+      // Crossing the radius of the third block, or a delay between
+      // digging a block and collecting it, must not reverse the route.
+      // Only confirmed inventory progress can extend the detour.
+      if(!noBucket)bucketPlan=null;
+      if(bucketPlan&&progress>bucketPlan.progress)bucketPlan={progress,until:now+120000};
+      if(bucketPlan&&now>=bucketPlan.until){
+        bucketPlan=null;
+        retryBucketAt=now+120000;
+      }
+      const local=noBucket&&!bucketPlan&&now>=retryBucketAt&&iron<3?knownSources(rid(ore)).filter(s=>
+        distance(p,s.position)<=12&&s.block.endsWith('iron_ore')&&rid(getBlock(s.position)?.name??'air')===s.block&&
+        !unreachable.has(key(s.position))&&safeDeposit(s.position)).length:0;
+      if(noBucket&&!bucketPlan&&now>=retryBucketAt&&iron+local>=3)bucketPlan={progress,until:now+120000};
+      if(bucketPlan){
+        const make=ensure('bucket',1,[rid('obsidian')]);
+        if(make?.action&&!blocked(make.action))return make;
+      }
+      // A dry bank may already be visible in a cave. Check it before
+      // committing to the long climb back to daylight.
+      if(client.state&&client.inventory?.items&&!noBucket){
+        const next=cooling.react(o);
+        if(next?.action){coolingAction=actionKey(next.action);return next;}
+      }
+    }
+    const landmark=!deposit&&surfaceLandmark();
+    if(landmark&&!scouting)return explore(rid('obsidian'),landmark);
+    if(!scoutGoal||Math.hypot(p.x-scoutGoal.x,p.z-scoutGoal.z)<20){
+      const angle=Math.atan2(p.z,p.x);
+      scoutGoal={x:p.x+Math.round(256*Math.cos(angle)),y:Math.max(64,p.y),z:p.z+Math.round(256*Math.sin(angle))};
+    }
+    if(p.y<60&&!hasOpenSky({position:p,getBlock,maxY:(client.world.minY+client.world.height)||320}))
+      return explore(rid('obsidian'),{position:scoutGoal});
+    if(!client.state||!client.inventory?.items)return {action:null,reason:'Await a loaded approach to another obsidian deposit.'};
+    scouting??=createTerrainTraveller({client,clock});
+    // Keep one travel history across the lip of a shaft. A small
+    // overhang can otherwise toggle between two independent controllers.
+    const course=surfaceCourse(p,deposit??scoutGoal,getBlock,client.world.minY+client.world.height||320);
+    const step=scouting.react(o,course.goal,{vertical:course.vertical,reason:deposit?
+      'Walk over verified terrain to the observed obsidian before excavating.':
+      'Scout new terrain for an accessible obsidian deposit.'});
+    if(step.action)scoutAction=actionKey(step.action);
+    return step;
+  }
+
+  // The drop is on a sound landing, but a two-block tunnel above it
+  // leaves no room for our head during the first half of the descent.
+  function recoverMiningDrop(item){
+    if(!exploration||!digStaircase||!client?.world||!o.drops?.length||
+       !o.self.onGround||o.self.freeInventorySlots===0||!hasPickaxe(0)||
+       !/^minecraft:(?:cobblestone|cobbled_deepslate|raw_iron|raw_gold|iron_ore|gold_ore|diamond|coal|flint|obsidian)$/.test(item))return;
+    const feet=floor(o.self.position);
+    if(!isFullBlock(getBlock({...feet,y:feet.y-1})))return;
+    for(const drop of o.drops){
+      if(drop.item!==item||drop.id==null||!finitePoint(drop.position))continue;
+      const q=floor(drop.position),head={...q,y:q.y+2};
+      if(q.y!==feet.y-1||Math.abs(q.x-feet.x)+Math.abs(q.z-feet.z)!==1||
+         !isFullBlock(getBlock({...q,y:q.y-1}))||!isAir(getBlock(q))||
+         !isAir(getBlock({...q,y:q.y+1}))||occupied(q)||occupied(head))continue;
+      const b=getBlock(head);
+      if(isAir(b)){
+        const pickup=response('collect',{item,entityId:String(drop.id),beforeCount:count(o,item),
+          origin:drop.position,timeoutMs:6000},'Collect the observed material on the lower step.');
+        if(!blocked(pickup.action))return pickup;
+      }else if(isFullBlock(b)&&isRouteTerrain(b)&&safeDig(head)&&!unreachable.has(key(head))){
+        const opening=response('dig',{...head,block:rid(b.name),dropRequired:false},
+          'Clear headroom for a one-step descent to an observed mining drop.');
+        if(!blocked(opening.action))return opening;
+      }
+    }
+  }
+
   function ensure(item, amount, ancestors = []) {
     item = rid(item); const missing = Math.max(0, amount - count(o, item)); if (!missing) return null;
     if (ancestors.includes(item) || ancestors.length >= 16) return { action: null, reason: `Cyclic or excessive dependency chain for ${item}.` };
     const next = [...ancestors, item];
     if(trace.length<32)trace.push({item,required:amount,missing,parent:ancestors.at(-1)||null});
     const mobs=mobSources[item.replace(/^minecraft:/,'')];
+    const pickup=recoverMiningDrop(item);
+    if(pickup)return pickup;
     if(mobs){
       for(const drop of o.drops||[]){
         if(drop.item!==item)continue;
@@ -584,16 +736,24 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       const inputs=smelting.inputs.filter(n=>catalog.item(rid(n))).sort((a,b)=>estimate(rid(a),1,next)-estimate(rid(b),1,next));
       const raw = inputs.find(n => count(o, n)) || inputs[0];
       if(!raw)return {action:null,reason:`No input for smelting ${item}.`};
-      const inputCount = Math.min(missing, 2);
+      // A pair of planks lasts three smelts. Only enlarge an already
+      // available batch, never delay a short one for another mining trip.
+      const inputCount = Math.min(missing,maxSmeltBatch,Math.max(2,count(o,raw)));
       const dependency = ensure(raw, inputCount, next); if (dependency) return dependency;
-      // Keep furnace batches short. Collect the next batch in the same trip
-      // only if another visible, reachable face is ready to mine right now.
+      // Keep batches short. Take exposed ore now. If the furnace is a
+      // walk away, one verified cut can save another round trip.
       if(client?.world&&exploration&&!peer&&/^(?:raw_iron|raw_gold|iron_ore|gold_ore)$/.test(raw)&&
         count(o,raw)<Math.min(missing,8)&&hasPickaxe(raw.includes('gold')?2:1)){
         const face=knownSources(rid(raw)).find(s=>sourceRank(s)===0&&rid(getBlock(s.position).name)===s.block);
         if(face){
           const mine=response('dig',{...face.position,block:face.block},'Collect exposed ore before returning to the furnace.');
           if(!blocked(mine.action))return mine;
+        }
+        if(digStaircase&&station(rid('furnace'))&&!station(rid('furnace'),6)&&
+           o.self.onGround&&o.self.health>=14&&o.self.food>8&&o.self.freeInventorySlots!==0&&
+           !o.entities?.some(e=>(e.hostile||e.kind==='player')&&(!e.position||distance(e.position,o.self.position)<14))){
+          const opening=exposeNearbyOre(knownSources(rid(raw)),{oneCut:true});
+          if(opening)return opening;
         }
       }
       const coal = ['coal', 'charcoal'].find(n => count(o, n) >= Math.ceil(inputCount/fuelItems(n)));
@@ -608,9 +768,10 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
             if(!blocked(mine.action))return mine;
           }
         }
-        const planks = taxonomy.members('planks').filter(n=>fuelItems(n.replace(/^minecraft:/,''))>0).sort((a, b) => estimate(a, inputCount) - estimate(b, inputCount)); fuel = planks[0];
+        const fuelNeeded=n=>Math.ceil(inputCount/fuelItems(n.replace(/^minecraft:/,'')));
+        const planks = taxonomy.members('planks').filter(n=>fuelItems(n.replace(/^minecraft:/,''))>0).sort((a, b) => estimate(a, fuelNeeded(a)) - estimate(b, fuelNeeded(b))); fuel = planks[0];
         if (!fuel) return { action: null, reason: "No fuel recipe available." };
-        if(count(o,fuel)<inputCount){
+        if(count(o,fuel)<fuelNeeded(fuel)){
           const logs=taxonomy.members('logs');
           if(!logs.some(id=>count(o,id))&&!preferredMember(logs,true)){
             // The nearest known timber can be in a separate mineshaft.
@@ -619,7 +780,7 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
             if(landmark)return explore(fuel,landmark);
           }
         }
-        const dep = ensure(fuel, inputCount, next); if (dep) return dep;
+        const dep = ensure(fuel, fuelNeeded(fuel), next); if (dep) return dep;
       }
       if (!station(rid('furnace'),6)) {
         // A long approach can consume most of the action timeout. Let the
@@ -638,6 +799,28 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       // A visible local face wins over a nearer buried cell and remote cave descent.
       const ready=new Set();
       if(client?.world){
+        // A submerged ruin is a landmark, not a reason to descend when
+        // a dry source can be reached via the supported ascent planner.
+        if(item===rid('obsidian')){
+          const known=sources.filter(s=>getBlock(s.position)?.name==='obsidian');
+          const dry=known.filter(s=>safeDeposit(s.position));
+          sources=dry.filter(s=>!unreachable.has(key(s.position))&&
+            ((sealedObsidian.get(key(s.position))??0)<=clock()||sourceRank(s)===0));
+          // Do not commit to a second deep shaft for just the buried
+          // remnants of a largely submerged deposit. Nearby faces and
+          // deposits large enough to finish the frame remain candidates.
+          if(o.dimension==='minecraft:overworld'&&dry.length<known.length){
+            sources=sources.filter(s=>{
+              const p=s.position;
+              if(distance(o.self.position,p)<=18||p.y>=o.self.position.y-12)return true;
+              const nearby=block=>distance(p,block.position)<=12;
+              const total=known.filter(nearby).length,count=dry.filter(nearby).length;
+              if(total<4||count>=missing||count*2>=total)return true;
+              return [[0,1,0],[0,-1,0],[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]].some(([x,y,z])=>
+                /^(?:cave_)?air$/.test(getBlock({x:p.x+x,y:p.y+y,z:p.z+z})?.name));
+            });
+          }
+        }
         const ranked=sources.map((s,index)=>{
           const rank=sourceRank(s);
           if(rank<2)ready.add(s);return {s,index,rank};});
@@ -649,8 +832,14 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
         // Walk down a supported staircase to a real deposit. A remote dig
         // request alone cannot reach gravel under a solid layer of stone.
         const vein=sources.find(s=>safeDig(s.position)&&!unreachable.has(key(s.position)));
-        if(!ready.size&&vein&&exploration&&digStaircase&&hasPickaxe(0))
-          return explore(item,vein);
+        if(!ready.size&&vein&&exploration&&digStaircase&&hasPickaxe(0)){
+          if(preservePickaxeTier&&hasPickaxe(2)&&!count(o,'stone_pickaxe')&&
+             distance(floor(o.self.position),vein.position)>=4){
+            const spare=prepareDeepTrip(item,{carriedOnly:true});
+            if(spare?.action)return spare;
+          }
+          return localAccess(sources,b=>b===rid('gravel'),'Reach the dry upper face of the gravel deposit.')??explore(item,vein);
+        }
       }
       if (client?.world && exploration && digStaircase && !pendingStep && !ready.size && minTier >= 0) {
         const opening = exposeNearbyOre(sources);
@@ -672,12 +861,47 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       // A distant vein is an excavation target, not a directly reachable face.
       // Finish the supported step even when new scans add ore mid-descent.
       const mining = exploration && digStaircase && client?.world && minTier >= 0;
-      const localOre=mining&&sources.find(s=>s.block.endsWith('_ore')&&safeDig(s.position)&&
+      if(mining&&item===rid('obsidian')&&o.self.onGround!==false&&sources.length&&sourceRank(sources[0])!==0){
+        const step=planVeinAccess({start:floor(o.self.position),targets:sources.map(s=>s.position),getBlock,
+          occupied,canDig:p=>safeDig(p)&&!unreachable.has(key(p)),
+          avoid:p=>retrace(p)?1.5:0,
+          blocked:a=>blocked(response(a.skill,a.args,'Verify the next mining step.').action)});
+        if(step){
+          pendingStep=null;
+          const result=response(step.skill,step.args,'Reach dry obsidian along a supported path around the water.');
+          result.priority=Math.max(priority,81);
+          return result;
+        }
+        if(o.dimension==='minecraft:overworld'&&!ready.size){
+          // A dry block encased in bedrock or water is not necessarily
+          // accessible. Stop circling this pocket and try the next deposit.
+          sources=sources.filter(s=>{
+            if(distance(o.self.position,s.position)>14)return true;
+            if(sealedObsidian.size>=128)sealedObsidian.delete(sealedObsidian.keys().next().value);
+            sealedObsidian.set(key(s.position),clock()+900000);
+            return false;
+          });
+        }
+      }
+      if(mining&&item===rid('obsidian')&&o.dimension==='minecraft:overworld'){
+        if(!sources.length)return scoutObsidian();
+        const p=o.self.position,destination=sources[0].position;
+        if(client.state&&client.inventory?.items&&Math.hypot(p.x-destination.x,p.z-destination.z)>16&&
+          hasOpenSky({position:p,getBlock,maxY:(client.world.minY+client.world.height)||320})){
+          pendingStep=null;
+          return scoutObsidian(destination);
+        }
+      }
+      const localOre=mining&&sources.find(s=>s.block.endsWith('_ore')&&safeDeposit(s.position)&&
         !unreachable.has(key(s.position))&&rid(getBlock(s.position).name)===s.block);
       if(localOre&&sourceRank(sources[0])!==0){
         // A close seam touching a flooded pocket is not an approach
         // target. Route to a harvestable face, even if it is farther away.
         const start=floor(o.self.position),goal=localOre.position;
+        if(o.self.onGround!==false&&distance(start,goal)<=8.5){
+          const access=localAccess(sources,b=>b.endsWith('_ore'),'Follow a supported route around obstructions to a dry ore face.');
+          if(access)return access;
+        }
         // A ray through a slit does not mean a player can stand in reach.
         // Open a local supported approach before starting a global search.
         if(Math.abs(goal.y-start.y)<=2&&distance(start,goal)<=8.5){
@@ -789,7 +1013,11 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
           }
         }
         // Buried resources are remembered, but are approached by excavation, never by teleport or a fictitious path.
-        if (actual && ![[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].some(([x, y, z]) => isAir(getBlock({ x: source.position.x + x, y: source.position.y + y, z: source.position.z + z })))) continue;
+        // The only exposed face of a ceiling vein can be its underside.
+        // Use the same reach, visibility and deposit checks as the approach.
+        const exposedBase=(taxonomy.has(item,'logs')||item===rid('obsidian')||source.block.endsWith('_ore'))&&
+          sourceRank(source)===0&&isAir(getBlock({...source.position,y:source.position.y-1}));
+        if (actual && !exposedBase && ![[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].some(([x, y, z]) => isAir(getBlock({ x: source.position.x + x, y: source.position.y + y, z: source.position.z + z })))) continue;
         const result = response('dig', { ...source.position, block: source.block }, `Collect ${item} of observed ${source.block}.`);
         if (!blocked(result.action)) {
           // A closer, buried patch can be the first ranked candidate. Test
@@ -891,6 +1119,8 @@ export function createSurvivalReactor({ client, peer, spatial, explorationPlanne
       return result;
     },
     recordResult(result, action = selected) {
+      if(action&&scoutAction===actionKey(action)){scouting?.recordResult(result,action);scoutAction=null;}
+      if(action&&coolingAction===actionKey(action)){cooling?.recordResult(result,action);coolingAction=null;}
       if(claim&&result.outcome==='success'&&action?.skill==='dig'){peer.claim(claim,{ttlMs:6000});claim=null;}else releaseClaim();
       if (!action || result.outcome === 'cancelled') return;
       // Two successful walks between the same cells are not mining progress.

@@ -27,6 +27,11 @@ const client=createOMConnect();
 const expedition=createEndExpedition({client,worldId:'test',scenario:fullExpeditionScenario({compactPortal:true}),
   manageSpoil:true,recoverDrops:true,deathMemory:null,advisor});
 expedition.deathMemory()?.position;
+const returnNotice: boolean | undefined = expedition.deathMemory()?.crossDimension;
+const lastOutside: number | undefined = expedition.deathMemory()?.outsideAt;
+const queuedOutside: number | undefined = expedition.deathMemory()?.pending?.outsideAt;
+const towerBlock: string | undefined = expedition.snapshot().dragon.tower?.material;
+const rangedShots: number | undefined = expedition.snapshot().dragon.tower?.shots;
 const survey=createEndExpedition({client,worldId:'survey',portalSurvey:true,villageSupplies:true,
   scenario:activePortalExpeditionScenario({visitNether:true,returnHome:true})});
 survey.controller.exportMemory().survey?.portal?.y;

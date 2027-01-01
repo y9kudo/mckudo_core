@@ -326,7 +326,8 @@ export class OMConnect extends EventEmitter {
       if (this.client?.state !== 'play' || this.state.health <= 0 || this.connectionAbort.signal.aborted || this.state.sleeping) return;
       const before = performance.now();
       try { this.state.elytraEquipped=this.inventory.slots[6]?.name==='elytra';this.state.rocketBoost=this.flightRockets.size>0;
-        if(!synchronizeVehicle(this))this.state = this.physics(this.state, { ...this.control, usingItem: this.guarding || this.usingRangedItem }, p => this.world.blockAt(p)); this.world.focus = this.state.position; this.attention.tick(); this.humanize.tick(); this.tickLook(); this.sendPosition(); this.versionProfile?.afterTick?.(this); this.tickFallSafety(); }
+        if(!synchronizeVehicle(this))this.state = this.physics(this.state, this.physicsInput(), p => this.world.blockAt(p));
+        this.world.focus = this.state.position; this.attention.tick(); this.humanize.tick(); this.tickLook(); this.sendPosition(); this.versionProfile?.afterTick?.(this); this.tickFallSafety(); }
       catch (error) { this.connectionAbort.abort(error); this.stopClock(); this.emit('warning', error); return; }
       this.metrics.maxTickMs = Math.max(this.metrics.maxTickMs, performance.now() - before); this.emit('physics', this.state.position);
     });
@@ -369,10 +370,22 @@ export class OMConnect extends EventEmitter {
       Object.assign(this.state,safeEndermanAngles(this.state,{yaw,pitch},this.entities.values()));
     }
   }
+  physicsInput(){
+    const input={...this.control,usingItem:this.guarding||this.usingRangedItem};
+    // Combat can take the action lock halfway across a river. Keep
+    // paddling through a shield raise, a pursuit or a planning delay.
+    // Deliberate underwater routes control their own vertical movement.
+    if(this.options.fallSafety&&this.state.environment?.medium==='water'&&
+       this.pending?.skill!=='swim'&&!this.state.creativeFlying){
+      input.jump=true;
+      input.sneak=false;
+    }
+    return input;
+  }
   tickFallSafety(){
     const safety=this.fallSafety,s=this.state;
     if(!s.position)return;
-    safety.highestY=s.onGround?s.position.y:Math.max(safety.highestY??s.position.y,s.position.y);
+    safety.highestY=s.onGround||s.environment?.medium==='water'?s.position.y:Math.max(safety.highestY??s.position.y,s.position.y);
     if(this.options.fallSafety===false||safety.active||Date.now()<safety.cooldownUntil||!this.dataLoaded)return;
     const inventory={water_bucket:this.inventory.count('water_bucket'),ender_pearl:this.inventory.count('ender_pearl')};
     if(!inventory.water_bucket&&!inventory.ender_pearl)return;

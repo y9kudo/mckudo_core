@@ -1,6 +1,9 @@
 import { blockKey, planConstruction } from './construction.js';
-import {perchedDragonHead} from '../packages/omconnect/src/dragon-melee.js';
-import {traceVisibility} from '../packages/omconnect/src/visibility.js';
+import {perchedDragonHead,swordContact,shallowKnockback,hasPreparedAxe} from '../packages/omconnect/src/dragon-melee.js';
+import {remainingDurability} from '../packages/omconnect/src/equipment.js';
+import {incomingDragonFireball} from '../packages/omconnect/src/dragon-evasion.js';
+import {hasRecoveryFood} from './needs.js';
+import {isAir,isFullBlock,isHazard} from './navigation.js';
 const air = n => ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'].includes(n);
 const point = p => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k]) && Math.abs(p[k]) <= 30000000);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -93,7 +96,7 @@ export function aimBow({ origin, target, speed = 3, gravity = 0.05, drag = 0.99,
   return best && best.error < 0.5 ? best : { status: 'blocked', reason: "No exact trajectory in the model budget." };
 }
 
-export function dragonDecision(o) {
+export function dragonDecision(o,client) {
   if (o.dimension !== 'minecraft:the_end') return { mode: 'blocked', reason: "We need to get in End." };
   if (o.endgame?.dragonDeath?.confirmed) return { mode: 'completed', reason: "The dragon's death occurred." };
   const self = o.self, entities = o.entities || [];
@@ -101,7 +104,7 @@ export function dragonDecision(o) {
   const cloud = entities.find(e => e.name === 'area_effect_cloud' &&
     Math.abs(e.position.y-self.position.y)<3&&
     Math.hypot(e.position.x-self.position.x,e.position.z-self.position.z)<(e.radius||3)+2);
-  if (cloud || self.health <= 8) return { mode: 'evade', target: cloud?.position, reason: cloud ? "Out of the Cloud of Damage." : "We need to restore health." };
+  if (cloud || self.health <= 8&&!canApproachMelee(o,client)) return { mode: 'evade', target: cloud?.position, reason: cloud ? "Out of the Cloud of Damage." : "We need to restore health." };
   const crystals = entities.filter(e => e.name === 'end_crystal').sort((a, b) => dist(a.position, self.position) - dist(b.position, self.position));
   if (crystals.length) {
     const target = crystals[0];
@@ -115,6 +118,48 @@ export function dragonDecision(o) {
   return { mode: 'dragon', entityId: dragon.id, reason: "Shots fired at a observed dragon in flight." };
 }
 
+export function dragonBowReady(o,client){
+  if(!o.inventory?.['minecraft:bow']||!o.inventory?.['minecraft:arrow'])return false;
+  const bows=client.inventory?.items?.().filter(i=>i.name==='bow')??[];
+  return !bows.length||!client.registry?.items||bows.some(i=>remainingDurability(i,client.registry)>0);
+}
+
+// Holding out for passive regeneration below 18 hunger can deadlock
+// melee. Relax the health margin only when no recovery option remains.
+export function canFinishMelee(o,contactAxe=false){
+  const s=o.self,inv=o.inventory;
+  if(o.dimension!=='minecraft:the_end'||!s?.onGround||!(s.health>0&&(contactAxe||s.health>=6)&&s.health<16&&s.food>=0&&s.food<18)||
+     !inv?.['minecraft:water_bucket']||inv['minecraft:arrow']&&inv['minecraft:bow']||hasRecoveryFood(inv)||
+     !['iron','diamond','netherite'].some(material=>inv['minecraft:'+material+'_sword']>0))return false;
+  const dragon=o.entities?.find(e=>e.name==='ender_dragon');
+  // Below five hearts, commit only within three ordinary head strikes
+  // with the available weapon. Never chase below three hearts.
+  const limit=s.health<10?(contactAxe?27:18):50;
+  if(!(dragon?.health>0&&dragon.health<=limit)||o.entities.some(e=>e.name==='end_crystal'||e.provoked))return false;
+  return [['head','helmet'],['chest','chestplate'],['legs','leggings'],['feet','boots']].every(([slot,part])=>
+    ['iron','diamond','netherite'].some(material=>o.equipment?.[slot]?.name===material+'_'+part));
+}
+
+export function canApproachMelee(o,client){
+  return canFinishMelee(o)||Boolean(client&&o.self?.health>=6&&o.self.health<10&&
+    hasPreparedAxe(client)&&canFinishMelee(o,true));
+}
+
+// A short support has a faster exit than mining beneath the player.
+// The evade executor checks the entire route against live observations.
+export function pillarExit(client,position){
+  const y=Math.round(position.y);
+  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    const read=h=>client.world.blockAt({x:Math.floor(position.x)+dx,y:y+h,z:Math.floor(position.z)+dz});
+    if(!isAir(read(1))||!isAir(read(0)))continue;
+    for(let d=1;d<=3;d++){
+      const b=read(-d);
+      if(isFullBlock(b)&&!isHazard(b))return true;
+      if(!isAir(b))break;
+    }
+  }
+  return false;
+}
 export function createEndSafetyReactor({client,clock=Date.now}={}) {
   let roarAt=null;
   return { id: 'overmind:end-safety', apiVersion: 1, preempt: true, react(o) {
@@ -123,29 +168,45 @@ export function createEndSafetyReactor({client,clock=Date.now}={}) {
       const onPillar=client.pillarBlocks?.has(`${o.dimension}/${Math.floor(p.x)},${Math.round(p.y)-1},${Math.floor(p.z)}`);
       const clouds=[...client.entities.values()].filter(e=>e.name==='area_effect_cloud'&&e.position&&
         Math.abs(e.position.y-p.y)<3&&Math.hypot(e.position.x-p.x,e.position.z-p.z)<(e.metadata?.radius||3)+2);
-      if(clouds.length)return {action:onPillar?{skill:'descendPillar',args:{count:1}}:
+      if(clouds.length)return {action:onPillar&&!pillarExit(client,p)?{skill:'descendPillar',args:{count:1}}:
         {skill:'evade',args:{from:{...clouds[0].position},digEscape:false}},priority:1000,reason:'Move out of the observed dragon breath.'};
-      const dragon=[...client.entities.values()].find(e=>e.name==='ender_dragon'&&[5,6,7].includes(e.metadata?.phase));
+      if(!onPillar&&o.self.onGround&&o.self.health>0){
+        const projectile=incomingDragonFireball(client,p);
+        if(projectile)return {action:{skill:'evade',args:{from:projectile.from,entityId:projectile.entityId,dragonFireball:true,digEscape:false}},
+          priority:985,reason:'Sidestep a visible incoming dragon fireball on a clear supported lane.'};
+      }
+      // The server can keep a defeated dragon's old phase for another
+      // tick. Real clouds and projectiles above still need attention.
+      const death=o.endgame?.dragonDeath;
+      const dragon=[...client.entities.values()].find(e=>e.name==='ender_dragon'&&[5,6,7].includes(e.metadata?.phase)&&
+        e.metadata.health!==0&&!(death?.confirmed&&death.entityId!=null&&String(death.entityId)===String(e.id)));
       const phase=dragon?.metadata?.phase;
       roarAt=phase===7?(roarAt??clock()):null;
       const head=perchedDragonHead(dragon);
       const blade=['iron_sword','diamond_sword','netherite_sword'].some(n=>o.inventory?.['minecraft:'+n]);
+      const canFinish=canFinishMelee(o);
+      const immediateAxe=o.self.health<10&&phase===6&&head&&dist(p,head)<5&&
+        hasPreparedAxe(client)&&canFinishMelee(o,true);
+      const pinned=!onPillar&&phase===6&&head&&Math.abs(head.y-p.y)<2.5&&
+        Math.hypot(head.x-p.x,head.z-p.z)<1.25;
       // Stop a long approach immediately when the rotating head comes into
       // reach. Do not wait for a cooldown, a jump or a final navigation cell.
-      if(!onPillar&&blade&&head&&!(o.inventory?.['minecraft:bow']&&o.inventory?.['minecraft:arrow'])&&
-         o.self.health>=15&&o.self.onGround!==false&&(phase===6||phase===7&&clock()-roarAt<1000)&&
+      if(!onPillar&&blade&&head&&!dragonBowReady(o,client)&&
+         (o.self.health>=15||canFinish||immediateAxe||pinned&&o.self.health>=10)&&(phase===6||phase===7&&clock()-roarAt<1000)&&
          performance.now()>=(client.nextAttackAt??0)&&!o.entities?.some(e=>e.name==='end_crystal')){
         const eye={...p,y:p.y+1.62};
-        if(dist(eye,head)<2.95&&traceVisibility({origin:eye,target:head,getBlock:q=>client.world.blockAt(q),maxDistance:3}).visible){
-          return {action:{skill:'attackDragon',args:{entityId:dragon.id,critical:false}},priority:965,
+        if(swordContact(eye,head,q=>client.world.blockAt(q))&&(o.self.onGround!==false||shallowKnockback(client,p))){
+          return {action:{skill:'attackDragon',args:{entityId:dragon.id,critical:false,...(hasPreparedAxe(client)?{useHeldAxe:true}:{})}},priority:965,
             reason:'Strike the head while it is within reach on the approach.'};
         }
       }
       // Retreat from the projected breath point before the cloud spawns.
+      if(pinned&&o.self.health<15)return {priority:955,action:{skill:'evade',args:{from:head,digEscape:false}},
+        reason:'Break contact with the rotating head before the next hit.'};
       if(phase===6)return {action:null,reason:'No breath attack in progress.'};
       if(!onPillar&&head&&Math.abs(p.y-head.y)<8){
-        if(phase===7&&clock()-roarAt<1000&&o.self.health>=16&&blade&&
-          !(o.inventory?.['minecraft:bow']&&o.inventory?.['minecraft:arrow'])&&dist({...p,y:p.y+1.62},head)<4)
+        if(phase===7&&clock()-roarAt<1000&&(o.self.health>=16||canFinish)&&blade&&
+          !dragonBowReady(o,client)&&dist({...p,y:p.y+1.62},head)<4)
           return {action:null,reason:'The head is still within a short sword approach.'};
         const spot={x:head.x+(head.x-dragon.position.x)*.38,y:p.y,z:head.z+(head.z-dragon.position.z)*.38};
         if(Math.hypot(p.x-spot.x,p.z-spot.z)<7)return {action:{skill:'evade',args:{from:spot,digEscape:false}},

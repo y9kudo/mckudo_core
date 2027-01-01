@@ -1,14 +1,17 @@
 import {mkdir,writeFile,rename} from 'node:fs/promises';
 import {dirname} from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
+import {respawnLimit,runSession} from './expedition-session.js';
 import {createOMConnect} from '../omconnect/index.js';
 import {OVERMIND,createEndExpedition,fullExpeditionScenario,activePortalExpeditionScenario} from '../overmindmc.js';
 const portalSurvey=process.argv.includes('--active-portal');
 const localWorld=process.argv.includes('--local-world');
 const visitNether=process.argv.includes('--visit-nether');
+const coolLava=process.argv.includes('--cool-lava');
+const recoverSmelting=process.argv.includes('--recover-smelting');
+const maxRespawns=respawnLimit(process.argv.slice(2)),recoverDrops=maxRespawns>0;
 if(visitNether&&!portalSurvey)throw new Error('Use --visit-nether with --active-portal. The standard expedition already visits the Nether.');
 const scenario=portalSurvey?activePortalExpeditionScenario({visitNether}):fullExpeditionScenario({returnHome:true});
-if(process.argv.includes('--check'))console.log(JSON.stringify({name:scenario.name,stages:scenario.steps.map(s=>s.id)},null,2));
+if(process.argv.includes('--check'))console.log(JSON.stringify({name:scenario.name,stages:scenario.steps.map(s=>s.id),coolLava,recoverSmelting,recoverDrops,maxRespawns},null,2));
 else{
   const player=process.env.MC_NAME||'ArthasAgent',worldId=process.env.MC_WORLD_ID||'my-survival-world';
   const file=process.env.MC_REPORT||'data/expedition/report.json',stop=new AbortController();
@@ -16,13 +19,13 @@ else{
   if(localWorld&&!['localhost','127.0.0.1','::1'].includes(host))throw new Error('Use --local-world only with your own loopback server.');
   const client=createOMConnect({username:player,host,port:Number(process.env.MC_PORT||25565),version:process.env.MC_VERSION||'1.21.1',auth:'offline',
     ...(localWorld?{finishBasicPickaxes:true,protection:{structureRadius:0,structures:false}}:{})});
-  let expedition,activeAction=null,totalActions=0,lastSave=0;const actions=[];
+  let expedition,activeAction=null,totalActions=0;const actions=[];
   const report={version:OVERMIND.version,player,worldId,status:'running',startedAt:new Date().toISOString(),goalStages:scenario.steps.map(({id,type})=>({id,type}))};
   for(const s of ['SIGINT','SIGTERM'])process.once(s,()=>{stop.abort();client.pending?.abort.abort();});
   await mkdir(dirname(file),{recursive:true});
   const save=async()=>{
     Object.assign(report,{heartbeatAt:new Date().toISOString(),final:client.snapshot(),endgame:client.endgame,
-      expedition:expedition?.snapshot(),activeAction,totalActions,actions:actions.slice(-25)});
+      expedition:expedition?.snapshot(),deathMemory:expedition?.deathMemory(),activeAction,totalActions,actions:actions.slice(-25)});
     await writeFile(file+'.tmp',JSON.stringify(report));
     await rename(file+'.tmp',file);
   };
@@ -33,17 +36,12 @@ else{
     report.originFromZero=true;
     report.full=!portalSurvey||visitNether;
     report.profile=portalSurvey?'active-portal':'standard';
-    report.localWorld=localWorld;
-    expedition=createEndExpedition({client,worldId,scenario,portalSurvey,manageSpoil:localWorld,
+    Object.assign(report,{localWorld,coolLava,recoverSmelting,recoverDrops});
+    expedition=createEndExpedition({client,worldId,scenario,portalSurvey,manageSpoil:localWorld,coolLava,recoverSmelting,recoverDrops,
       villageSupplies:localWorld||portalSurvey});
     expedition.brain.on('action:start',e=>{activeAction=e.action;});
     expedition.brain.on('action:finish',e=>{totalActions++;actions.push(e);if(actions.length>25)actions.shift();activeAction=null;console.log(e.skill,e.outcome,e.detail);});
-    while(!stop.signal.aborted&&client.state.status==='ready'&&!client.connectionAbort.signal.aborted){
-      await expedition.brain.tick();
-      if(Date.now()-lastSave>2000){await save();lastSave=Date.now();}
-      if(expedition.controller.snapshot().status==='completed'){report.goalAchieved=expedition.snapshot().progress.goalConfirmed;break;}
-      await delay(100,undefined,{signal:stop.signal});
-    }
+    await runSession({client,expedition,report,signal:stop.signal,maxRespawns,save});
     report.status=report.goalAchieved?'passed':stop.signal.aborted?'stopped':'incomplete';
     if (!report.goalAchieved) report.reason=client.state.health===0?'Player died.':client.connectionAbort.signal.reason?.message ?? expedition.controller.snapshot().reason;
   }catch(error){report.status=stop.signal.aborted?'stopped':'failed';report.reason=error.message;}

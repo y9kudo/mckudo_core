@@ -1,7 +1,8 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {isAir,isFullBlock} from './navigation.js';
-import {ensurePlanks,craft} from './crafting.js';
+import {ensurePlanks,ensureStation,craft} from './crafting.js';
 import {editDecision, assertEdit, rememberPlacement} from './protection.js';
+import {traceVisibility} from './visibility.js';
 export const sleepTime=t=>Number.isInteger(t)&&t>=12541&&t<=23458;
 const overworld=c=>{if(c.state.dimension!=='minecraft:overworld')throw new Error("The bed is used only in the normal world.");};
 const floor=p=>Object.fromEntries(['x','y','z'].map(k=>[k,Math.floor(p[k])]));
@@ -16,20 +17,36 @@ export async function prepareBed(c,args,signal,runtime){
   if(!item){
     const wool=c.inventory.items().filter(i=>i.name.endsWith('_wool')).map(i=>i.name).find(n=>c.inventory.count(n)>=3);
     if(!wool)throw new Error("For a bed, you need three blocks of wool of the same color.");
-    await ensurePlanks(c,3,signal,runtime);item=wool.replace(/_wool$/,'_bed');
-    await craft(c,{item,count:1},signal,runtime);
+    // The first workbench consumes four planks. Confirm it before
+    // budgeting the three boards that must remain for the bed.
+    const localOnly=args.localOnly===true;
+    await ensureStation(c,{station:'crafting_table',localOnly},signal,runtime);
+    await ensurePlanks(c,3,signal,runtime,localOnly);item=wool.replace(/_wool$/,'_bed');
+    await craft(c,{item,count:1,localOnly},signal,runtime);
   }
   const origin=floor(c.state.position),candidates=[];
-  for(let dx=-3;dx<=3;dx++)for(let dz=-3;dz<=3;dz++)if(Math.hypot(dx,dz)>=1.5&&Math.hypot(dx,dz)<=3)candidates.push({x:origin.x+dx,y:origin.y,z:origin.z+dz});
+  for(const dy of [0,1,-1])for(let dx=-3;dx<=3;dx++)for(let dz=-3;dz<=3;dz++){
+    const d=Math.hypot(dx,dz);
+    if(d>=1&&d<=3)candidates.push({x:origin.x+dx,y:origin.y+dy,z:origin.z+dz});
+  }
+  const read=p=>c.world.blockAt(p);
+  const free=b=>isAir(read(b))&&isAir(read({...b,y:b.y+1}))&&isFullBlock(read({...b,y:b.y-1}));
+  const occupied=b=>[...c.entities.values(),c.state].some(e=>e.position&&
+    Math.abs(e.position.x-(b.x+.5))<.8&&Math.abs(e.position.z-(b.z+.5))<.8&&Math.abs(e.position.y-b.y)<2);
   for(const p of candidates){
     signal.throwIfAborted();const yaw=Math.atan2(-(p.x+.5-c.state.position.x),p.z+.5-c.state.position.z)*180/Math.PI;
     const [dx,dz]=[[0,1],[-1,0],[0,-1],[1,0]][((Math.floor(yaw/90+.5)%4)+4)%4],head={x:p.x+dx,y:p.y,z:p.z+dz};
     const cells=[p,head];
     if(!cells.every(b=>editDecision(c,'place',b).allowed))continue;
-    if(!cells.every(b=>isAir(c.world.blockAt(b))&&isAir(c.world.blockAt({...b,y:b.y+1}))&&isFullBlock(c.world.blockAt({...b,y:b.y-1}))))continue;
-    if(cells.some(b=>[...c.entities.values(),{position:c.state.position}].some(e=>Math.abs(e.position.x-(b.x+.5))<.8&&Math.abs(e.position.z-(b.z+.5))<.8&&Math.abs(e.position.y-b.y)<2)))continue;
-    await runtime.run(c,{skill:'select',args:{item}},signal);c.stopMovement();c.lookAt({x:p.x+.5,y:p.y-.1,z:p.z+.5});await c.waitForLook({signal});
+    const target={x:p.x+.5,y:p.y+.001,z:p.z+.5};
+    const accessible=()=>cells.every(free)&&!cells.some(occupied)&&traceVisibility({
+      origin:{...c.state.position,y:c.state.position.y+1.62},target,getBlock:read,maxDistance:4.3}).visible;
+    if(!accessible())continue;
+    await runtime.run(c,{skill:'select',args:{item}},signal);c.stopMovement();c.lookAt(target);await c.waitForLook({signal});
+    signal.throwIfAborted();
+    overworld(c);
     for(const b of cells)assertEdit(c,'place',b);
+    if(!accessible())throw new Error("The selected bed site changed.");
     c.write('block_place',{hand:0,location:{...p,y:p.y-1},direction:1,cursorX:.5,cursorY:1,cursorZ:.5,insideBlock:false,sequence:++c.sequence});
     await c.waitFor(()=>cells.every(b=>c.world.blockAt(b)?.name===item),{signal,event:'block',timeoutMs:3000});
     for(const b of cells)rememberPlacement(c,b);

@@ -52,6 +52,55 @@ test('fresh attributed hits and low health retain defense despite a previous rou
   now=1001;o.combat.attackers[0].lastHitAt=1001;assert.equal(r.react(o).action.args.entityId,'1');
   r.recordResult({outcome:'failure'},r.react(o).action);o.self.health=6;assert.equal(r.react(o).action.args.entityId,'1');
 });
+test('a crossfire triggers a covered withdrawal before an armoured explorer reaches critical health',()=>{
+  const r=createCombatReactor({pathRetreat:true,clock:()=>5000});
+  const mob=(id,x,z)=>({id,name:'pillager',kind:'mob',visible:true,hostile:true,position:{x,y:64,z}});
+  const o={dimension:'minecraft:overworld',self:{health:17,food:16,onGround:true,position:{x:0,y:64,z:0}},
+    inventory:{'minecraft:shield':1,'minecraft:iron_sword':1,'minecraft:bread':2},
+    entities:[mob('14',9,0),mob('17',13,4)],
+    combat:{attackers:[{entityId:'14',hits:1,lastHitAt:4500}]}};
+  const shielded=r.react(o);
+  assert.equal(shielded.action.skill,'evade');
+  assert.equal(shielded.action.args.entityId,'14');
+  assert.equal(shielded.action.args.seekCover,true);
+  assert.ok(shielded.priority>900);
+  const respond=patch=>createCombatReactor({pathRetreat:true,clock:()=>5000}).react({...o,...patch}).action;
+  const [first,other]=o.entities;
+  for(const change of [{visible:false},{kind:'player'},{name:'cow'},{id:'14'},{hostile:false}])
+    assert.equal(respond({entities:[first,{...other,...change}]}).skill,'combat');
+  assert.equal(respond({combat:{attackers:[]}}),null);
+  assert.equal(respond({entities:[first,other,{...mob('19',1,0),name:'zombie'}]}).skill,'combat');
+  const boom=respond({entities:[first,other,{...mob('19',3,0),name:'creeper'}]});
+  assert.equal(boom.skill,'evade');assert.equal(boom.args.entityId,'19');
+  const arrow={id:'23',name:'arrow',position:{x:4,y:65,z:0},velocity:{x:-1,y:0,z:0}};
+  assert.equal(respond({entities:[first,other,arrow]}).skill,'guard');
+  assert.equal(respond({self:{...o.self,health:11},entities:[first,other].map(v=>({...v,visible:false,visibilityReason:'blocked'}))}),null);
+});
+test('an unarmed survivor counters a pursuer that closes repeatedly after successful escapes',()=>{
+  for(const name of ['spider','cave_spider','zombie','husk','creeper']){
+    let now=1000;
+    const r=createCombatReactor({clock:()=>now,pathRetreat:true});
+    const e={id:'49',kind:'mob',name,visible:true,hostile:true,position:{x:2,y:64,z:0}};
+    const o={dimension:'minecraft:overworld',self:{position:{x:0,y:64,z:0},health:16},inventory:{},entities:[e],
+      combat:{attackers:[{entityId:e.id,hits:2,lastHitAt:950}]}};
+    for(let i=0;i<2;i++){
+      const first=r.react(o).action;
+      assert.equal(first.skill,'evade');
+      r.recordResult({outcome:'success'},first);now+=1000;
+    }
+    e.position.x=5;assert.equal(r.react(o).action.skill,'evade');
+    e.position.x=2;
+    const close=r.react(o).action;
+    assert.equal(close.skill,name==='creeper'?'evade':'combat');
+    if(close.skill==='combat'){
+      assert.ok(close.args.maxDistance<=3);
+      assert.equal(close.args.critical,false);
+      assert.equal(close.args.allowPlayer,false);
+    }
+    now+=12000;
+    assert.equal(r.react(o).action.skill,'evade');
+  }
+});
 test('unarmed recovery avoids pursuing hostiles, including a distant attacker after failed retreat',()=>{
   const r=createCombatReactor({pathRetreat:true}),o={dimension:'minecraft:overworld',self:{position:{x:0,y:64,z:0},health:20},inventory:{},entities:[{id:'9',kind:'mob',name:'skeleton',hostile:true,visible:true,position:{x:6,y:64,z:0}}]};
   const decision=r.react(o);assert.equal(decision.action.skill,'evade');r.recordResult({outcome:'failure',detail:'No known safe route found.'},decision.action);

@@ -233,7 +233,14 @@ export interface NetherReactor extends Reactor {recordResult(event:{outcome:stri
 export declare const NETHER_TRACKED_BLOCKS:readonly string[];
 export declare function netherCapabilities(registry:any):{dimension:string;version:string;waterUsable:false;bedsUsable:false;groups:Record<string,string[]>;recipes:string;unknownTerrain:string};
 export declare function createNetherReactor(options:{client:import('./omconnect/index.js').OMConnect;catalog?:Catalog;targets?:Record<string,number>;resourceFactory?:(targets:Record<string,number>)=>Reactor;explorationPlanner?:ExplorationPlanner;clock?:()=>number;maxBarters?:number;exploreDistance?:number;memory?:NetherMemory}):NetherReactor;
-export interface DragonPolicy {react(observation:Observation):Reaction|null;recordResult(event:{outcome:string},action:Action):void;snapshot():{tower:{entityId:string;anchor:Position;topY:number;mode:string;opened:number}|null;failures:number;reason:string};}
+export interface DragonPolicy {
+  react(observation:Observation):Reaction|null;
+  recordResult(event:{outcome:string},action:Action):void;
+  snapshot():{
+    tower:{entityId:string;anchor:Position;topY:number;mode:string;opened:number;material:string;kind?:'ranged';shots?:number}|null;
+    failures:number;reason:string;openedCrystals:string[];pendingShots:[string,number][];
+  };
+}
 export declare function createDragonPolicy(options:{client:import('./omconnect/index.js').OMConnect;maxTowerHeight?:number;preferRange?:boolean}):DragonPolicy;
 export interface CampaignProgress {objective:'exit-end'|'enter-end'|'defeat-dragon'|'visit-nether';stage:string|null;reason?:string;elapsedMs?:number;idleMs?:number;status?:'running'|'stalled'|'blocked'|'dead'|'completed'|'unverified';goalConfirmed?:boolean;entries:{at:number;stage:string|null;completed:string[];dimension:string;y?:number}[];}
 export declare function createCampaignJournal(options?:{clock?:()=>number;stallAfterMs?:number;maxEntries?:number;objective?:'exit-end'|'enter-end'|'defeat-dragon'|'visit-nether'}):{observe(input:{scenario:ScenarioState;self:{dimension:string;health:number;position?:{x:number;y:number;z:number};onGround?:boolean};inventory?:Record<string,number>;endgame?:{exitPortal?:import('./omconnect/index.js').EndEvidence['exitPortal'];crystals?:{entityId:string}[];dragonDeath?:{confirmed:boolean;ownDamageConfirmed:boolean;at?:number}}}):CampaignProgress;snapshot():CampaignProgress};
@@ -242,8 +249,12 @@ export interface ExpeditionLearningEvidence {method:string;scope:string;planner:
 export declare function expeditionLearningEvidence(options?:{planner?:NeuralPlanner|null;navigation?:NeuralNavigator|null;baseline?:ExpeditionLearningEvidence}):ExpeditionLearningEvidence;
 export interface ExpeditionReleaseReadiness {status:'in-progress'|'blocked'|'needs-review';checks:Record<string,boolean>;blockers:string[];releaseEligible:false;reviewRequired:string;deaths:number;otherPlayersObserved:number;}
 export declare function assessExpeditionRelease(report:Record<string,any>,scenario:Scenario):ExpeditionReleaseReadiness;
-export interface DeathMemory { position: Position; dimension: string; at: number; pending?: {position: Position; dimension: string; at: number} }
-export declare function createEndExpedition(options:{advisor?:GameAdvisor;manageSpoil?:boolean;recoverDrops?:boolean;portalSurvey?:boolean;villageSupplies?:boolean;deathMemory?:DeathMemory|null;client:import('./omconnect/index.js').OMConnect;worldId:string;scenario?:Scenario;config?:Partial<Omit<AgentConfig,'worldId'>>;cognitionMemory?:unknown;neuralMemory?:unknown;checkpoint?:ScenarioMemory;clock?:()=>number}):{brain:MinecraftBrain;controller:ScenarioController;deathMemory():DeathMemory|null;snapshot():{scenario:ScenarioState;progress:CampaignProgress;dragon:ReturnType<DragonPolicy['snapshot']>;failures:{action:Action;attempts:number;until:number;reason:string}[]}};
+export interface DeathMemory {
+  position: Position; dimension: string; at: number;
+  crossDimension?: boolean; outsideAt?: number;
+  pending?: Omit<DeathMemory, 'pending'>;
+}
+export declare function createEndExpedition(options:{advisor?:GameAdvisor;manageSpoil?:boolean;coolLava?:boolean;recoverSmelting?:boolean;recoverDrops?:boolean;portalSurvey?:boolean;villageSupplies?:boolean;deathMemory?:DeathMemory|null;client:import('./omconnect/index.js').OMConnect;worldId:string;scenario?:Scenario;config?:Partial<Omit<AgentConfig,'worldId'>>;cognitionMemory?:unknown;neuralMemory?:unknown;checkpoint?:ScenarioMemory;clock?:()=>number}):{brain:MinecraftBrain;controller:ScenarioController;deathMemory():DeathMemory|null;snapshot():{scenario:ScenarioState;progress:CampaignProgress;dragon:ReturnType<DragonPolicy['snapshot']>;failures:{action:Action;attempts:number;until:number;reason:string}[]}};
 export interface StorageOptions { mode?:'all'|'team'; radius?: number; recheckMs?: number; maxStacks?: number; items?: string[]; clock?: () => number; }
 export interface NavigationRecoveryOptions {failuresRequired?:number;clock?:()=>number;}
 export declare function createNavigationRecoveryReactor(options:NavigationRecoveryOptions&{client:import('./omconnect/index.js').OMConnect}):StatefulReactor;
@@ -272,7 +283,7 @@ export interface MinecraftBrainOptions extends Omit<CoreOptions, 'config' | 'ada
 }
 export declare function createMinecraftBrain(options: MinecraftBrainOptions): MinecraftBrain;
 export interface NightOptions { retryMs?:number; clock?:()=>number; }
-export interface HuntingOptions { targets?:Record<string,number>; foodReserve?:number; radius?:number; prepareWool?:boolean; reserveRequiresTools?:boolean; maxPursuitMs?:number; clock?:()=>number; }
+export interface HuntingOptions { targets?:Record<string,number>; foodReserve?:number; projectileReserve?:number; radius?:number; prepareWool?:boolean; reserveRequiresTools?:boolean; maxPursuitMs?:number; clock?:()=>number; }
 export declare function createEquipmentReactor():Reactor;
 export declare function createNightReactor(options?:NightOptions):Reactor & {attach(core:OvermindCore):()=>void};
 export declare function createHuntingReactor(options?:HuntingOptions):Reactor & {attach(core:OvermindCore):()=>void};
@@ -283,7 +294,7 @@ export declare function previewInteraction(options: InteractionOptions & { maxDi
 export declare function runInteraction(options: InteractionOptions & { timeoutMs?: number; signal?: AbortSignal; peers?: Map<string, import('./omconnect/index.js').OMPeer>; priority?: number }): Promise<InteractionReport>;
 
 export type SurvivalTarget = 'wood' | 'stone_tools' | 'iron_pickaxe' | 'diamond_set';
-export interface SurvivalOptions { actionEvidence?:ActionEvidenceMemory; spatial?:SpatialMemory|null; explorationPlanner?:ExplorationPlanner; client?: import('./omconnect/index.js').OMConnect; peer?: import('./omconnect/index.js').OMPeer; catalog?: Catalog; target?: SurvivalTarget; targets?: Record<string,number>; priority?: number; exploration?: boolean; digStaircase?: boolean; preservePickaxeTier?: 1|2|3|4|false; maxMemory?: number; maxRecipeNodes?: number; clock?: ()=>number; }
+export interface SurvivalOptions { actionEvidence?:ActionEvidenceMemory; spatial?:SpatialMemory|null; explorationPlanner?:ExplorationPlanner; client?: import('./omconnect/index.js').OMConnect; peer?: import('./omconnect/index.js').OMPeer; catalog?: Catalog; target?: SurvivalTarget; targets?: Record<string,number>; priority?: number; exploration?: boolean; digStaircase?: boolean; preservePickaxeTier?: 1|2|3|4|false; maxSmeltBatch?: 1|2|3; coolLava?: boolean; maxMemory?: number; maxRecipeNodes?: number; clock?: ()=>number; }
 export interface LootOptions { peer?:import("./omconnect/index.js").OMPeer; radius?: number; priority?: number; retryMs?: number; clock?: ()=>number; targets?: Record<string,number>; }
 export interface SurvivalSnapshot { deferred?:{item:string;reason:string}[]; status:string; stage:string|null; reason:string; targets:Record<string,number>; completed:string[]; knownResources:number; remaining?:Record<string,number>; lastFailure:unknown; plan?:{item:string;required:number;missing:number;parent:string|null;recipeId?:string;ingredients?:{item:string;count:number}[];alternatives?:{recipeId:string;cost:number}[]}[]; }
 export interface StatefulReactor extends Reactor { recordResult(result:{outcome:string;detail?:string;failure?:import('./omconnect/index.js').ActionFailure},action?:Action):void; attach(core:OvermindCore):()=>void; }

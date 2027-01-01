@@ -24,7 +24,7 @@ Earlier previews tied the Stable label to a complete playthrough. For 1.0.0 the 
 
 ## Current engineering work
 
-The current build adds first-person vision, bounded model advice, route lookahead, stratified experience replay, survival recovery and an explicit [42-release Java test matrix](VERSIONS.md). Local trials exercise empty-inventory progression and a separate End combat fixture. The latter starts with supplied gear and direct access to the End. Its outcome cannot satisfy the full campaign requirement.
+The current build adds first-person vision, bounded model advice, route lookahead, stratified experience replay, survival recovery and an explicit [42-release Java test matrix](VERSIONS.md). A [development campaign](TEST-REPORT.md#empty-inventory-dragon-victory) now links an empty start, autonomous resource gathering and a server-confirmed dragon kill in the same Survival world. It used a naturally active End portal and multiple client builds. The existing checks still require a continuous run through all three dimensions.
 
 The local campaign journal records build fingerprints, inventory and equipment at spawn, server evidence, deaths and resumes. A run that changes builds or receives assistance is diagnostic. Only a reviewed end-to-end run on a fixed build can establish campaign completion. See [test results](TEST-REPORT.md) and [release notes](releases/1.0.0.md).
 

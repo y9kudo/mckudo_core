@@ -32,17 +32,23 @@ export function planCanopyExit({position,getBlock,occupied,canDig,blocked}){
       return {skill:'navigate',args:{...route.selectedGoal,range:0,bridge:false,excavate:false,sprintJump:false,maxDrop:3}};
     }
   }
+  // After harvesting a trunk the player can be boxed in at head and foot
+  // level. Check the entire adjacent descent before removing a single leaf.
+  let best=null;
   for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
-    const face={x:start.x+dx,y:start.y-1,z:start.z+dz},leaf=getBlock(face);
-    if(!leaf?.name?.endsWith('_leaves')||!canDig(face)||occupied(face)||
-       !isAir(getBlock({...face,y:face.y+1}))||!isAir(getBlock({...face,y:face.y+2})))continue;
-    for(let y=face.y-1;y>=face.y-3;y--){
-      const b=getBlock({...face,y});
+    const column={x:start.x+dx,z:start.z+dz},cuts=[];
+    for(let y=start.y+1;y>=start.y-4;y--){
+      const q={...column,y},b=getBlock(q);
+      if(!b||occupied(q)||b.getProperties?.().waterlogged===true)break;
       if(isAir(b))continue;
-      if(isFullBlock(b)&&(tree(b)||ground(b))&&!blocked({...face,y:y+1}))
-        return {skill:'dig',args:{...face,block:'minecraft:'+leaf.name,dropRequired:false}};
-      break;
+      if(y<=start.y-2&&isFullBlock(b)&&(tree(b)||ground(b))){
+        const landing={...q,y:y+1};
+        if(cuts.length&&!blocked(landing)&&(!best||cuts.length<best.length))best=cuts;
+        break;
+      }
+      if(!b.name?.endsWith('_leaves')||!canDig(q))break;
+      cuts.push({...q,block:'minecraft:'+b.name,dropRequired:false});
     }
   }
-  return null;
+  return best?{skill:'dig',args:best[0]}:null;
 }

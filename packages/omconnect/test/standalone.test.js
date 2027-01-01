@@ -6,8 +6,36 @@ import {fileURLToPath} from 'node:url';
 import minecraftData from 'minecraft-data';
 import { OMConnect, OMWorld, OMPeer, createFleet, stepPhysics, environmentAt, solveAim, traceProjectile, projectileProfile } from '../index.js';
 import {observeAgent} from '../src/observation.js';
+import {prepareBed} from '../src/rest.js';
 const air = { name: 'air', shapes: [], boundingBox: 'empty' }, stone = { name: 'stone', shapes: [[0,0,0,1,1,1]], boundingBox: 'block' };
 const flat = p => p.y < 1 ? stone : air;
+
+test('place a carried bed on a short adjacent shelf and recheck it after turning',async()=>{
+  for(const dy of [0,-1,1])for(const changed of [false,true]){
+    const cells=new Map(),key=p=>[p.x,p.y,p.z].join(',');
+    let writes=0;
+    cells.set('0,0,0',stone);
+    for(const x of [1,2])cells.set([x,dy,0].join(','),stone);
+    const c={sequence:0,state:{dimension:'minecraft:overworld',position:{x:.5,y:1,z:.5}},
+      inventory:{items:()=>[{name:'white_bed'}]},entities:new Map(),
+      world:{findBlocks:async()=>({blocks:[]}),blockAt:p=>cells.get(key(p))??air},
+      stopMovement(){},lookAt(){},async waitForLook(){if(changed)cells.delete([2,dy,0].join(','));},
+      write(packet,args){
+        writes++;
+        assert.equal(packet,'block_place');
+        assert.deepEqual(args.location,{x:1,y:dy,z:0});
+        for(const x of [1,2])cells.set([x,dy+1,0].join(','),{name:'white_bed'});
+      },async waitFor(check){assert.ok(check());}};
+    const place=prepareBed(c,{localOnly:true},new AbortController().signal,{run:async()=>{}});
+    if(changed){
+      await assert.rejects(place,/changed|no two free/i);
+      assert.equal(writes,0);
+    }else{
+      assert.equal((await place).serverConfirmed,true);
+      assert.equal(writes,1);
+    }
+  }
+});
 const state = (y = 1) => ({ position: { x: .5, y, z: .5 }, velocity: { x: 0, y: 0, z: 0 }, onGround: y === 1, health: 20 });
 test('observation exposes sheep wool color and sheared flag for bed planning',()=>{
   const c={options:{version:'1.21.1'},state:{...state(),dimension:'minecraft:overworld'},inventory:{snapshot:()=>({}),equipment:()=>({}),slots:Array(46).fill(null)},
@@ -132,6 +160,22 @@ test('cancelling a drawn bow switches slots and never releases an arrow at the a
   assert.equal(packets.some(e => e.name === 'block_dig' && e.packet.status === 5), false);
   assert.ok(packets.some(e => e.name === 'held_item_slot' && e.packet.slotId === 1)); assert.equal(c.trace[0].outcome, 'cancelled'); await c.close();
 });
+test('shoot switches from a spent skeleton bow to the intact bow before drawing',async()=>{
+  const {c,slot}=armed('bow');
+  const max=c.registry.itemsByName.bow.maxDurability;
+  c.inventory.updateSlot({windowId:0,slot:36,stateId:3,item:slot('bow',1,[{type:'damage',data:max}])});
+  c.inventory.updateSlot({windowId:0,slot:38,stateId:4,item:slot('bow',1)});
+  let drawn=null;
+  c.on('sent',e=>{
+    if(e.name==='use_item')drawn=c.inventory.held().slot;
+    if(e.name==='block_dig'&&e.packet.status===5)c.inventory.updateSlot({windowId:0,slot:37,stateId:5,item:slot('arrow',2)});
+  });
+  try{
+    const result=await c.execute({skill:'shoot',args:{entityId:'42'}});
+    assert.equal(result.shotServerConfirmed,true);
+    assert.equal(drawn,38);
+  }finally{await c.close();}
+});
 test('loaded crossbow fires once and distinguishes ammunition confirmation from target damage', async () => {
   const { c, packets, slot } = armed('crossbow', true);
   c.on('sent', e => { if (e.name === 'use_item') c.inventory.updateSlot({ windowId: 0, slot: 36, stateId: 3, item: slot('crossbow', 1) }); });
@@ -151,6 +195,19 @@ test('a moving dragon stays tracked during the draw and releases one current arr
     assert.ok(c.aimDebug.velocity.z>.04);assert.ok(c.aimDebug.predicted.z>c.entities.get(42).position.z);
     assert.equal(packets.filter(e=>e.name==='block_dig'&&e.packet.status===5).length,1);
   }finally{clearInterval(motion);await c.close();}
+});
+test('a legacy bow can confirm the shot through NBT wear even when its arrow count is unchanged',async()=>{
+  const {c,slot}=armed('bow');
+  const legacy=damage=>({...slot('bow',1),nbtData:{type:'compound',value:{Damage:{type:'int',value:damage}}}});
+  c.inventory.updateSlot({windowId:0,slot:36,stateId:3,item:legacy(4)});
+  c.on('sent',e=>{
+    if(e.name==='block_dig'&&e.packet.status===5)c.inventory.updateSlot({windowId:0,slot:36,stateId:4,item:legacy(5)});
+  });
+  try{
+    const result=await c.execute({skill:'shoot',args:{entityId:'42'}});
+    assert.equal(result.shotServerConfirmed,true);
+    assert.equal(c.inventory.count('arrow'),3);
+  }finally{await c.close();}
 });
 test('Infinity bow confirms a shot from server durability despite unchanged arrow count',async()=>{
   const {c,packets,slot}=armed('bow');
@@ -177,6 +234,79 @@ test('perched dragon melee addresses its head part and confirms damage separatel
   assert.equal(packets.filter(p=>p.name==='use_entity').length,1);
   await c.close();
 });
+test('a fleeting airborne opening never changes slots, waits for cooldown or attacks over the void',async()=>{
+  const c=new OMConnect(),writes=[];
+  c.state={...c.state,status:'ready',position:{x:.5,y:64.5,z:.5},velocity:{x:.2,y:.12,z:0},onGround:false,
+    health:20,food:20,dimension:'minecraft:the_end'};
+  const rock={name:'end_stone',shapes:[[0,0,0,1,1,1]],boundingBox:'block'};
+  const sky={name:'air',shapes:[],boundingBox:'empty'};
+  c.world.blockAt=p=>p.y<64?rock:sky;
+  const raw=name=>({itemCount:1,itemId:c.registry.itemsByName[name].id,components:[],removeComponents:[]});
+  c.inventory.updateSlot({windowId:0,slot:36,stateId:1,item:raw('iron_sword')});
+  c.inventory.updateSlot({windowId:0,slot:37,stateId:2,item:raw('diamond_sword')});
+  const dragon={id:'42',name:'ender_dragon',position:{x:-5,y:67,z:.5},yaw:90,pitch:0,metadata:{phase:6,health:200}};
+  c.entities.set(42,dragon);c.client={state:'play',end(){}};
+  c.write=(name,packet)=>{writes.push(name);if(name==='use_entity')dragon.metadata.health-=6;};
+  const strike=()=>c.execute({skill:'attackDragon',args:{entityId:'42',critical:false}});
+  try{
+    assert.equal((await strike()).damageConfirmed,true);
+    assert.equal(writes.includes('held_item_slot'),false);
+    await assert.rejects(strike(),/cooldown|opening/i);
+    c.nextAttackAt=0;
+    c.world.blockAt=()=>sky;
+    await assert.rejects(strike(),/landing|opening/i);
+    assert.equal(writes.filter(n=>n==='use_entity').length,1);
+  }finally{await c.close();}
+});
+test('a prepared dragon axe strike preserves the active slot and applies the full axe cooldown',async()=>{
+  const c=new OMConnect(),writes=[];
+  c.state={...c.state,status:'ready',position:{x:.5,y:64,z:.5},velocity:{x:0,y:0,z:0},onGround:true,
+    health:20,food:20,dimension:'minecraft:the_end'};
+  const raw=name=>({itemCount:1,itemId:c.registry.itemsByName[name].id,components:[],removeComponents:[]});
+  c.inventory.updateSlot({windowId:0,slot:36,stateId:1,item:raw('stone_axe')});
+  c.inventory.updateSlot({windowId:0,slot:37,stateId:2,item:raw('iron_sword')});
+  const dragon={id:'42',name:'ender_dragon',position:{x:-5,y:67,z:.5},yaw:90,pitch:0,metadata:{phase:6,health:200}};
+  c.entities.set(42,dragon);c.client={state:'play',end(){}};
+  c.world.blockAt=flat;
+  c.write=name=>{writes.push(name);if(name==='use_entity')dragon.metadata.health-=9;};
+  const strike=()=>c.execute({skill:'attackDragon',args:{entityId:'42',critical:false,useHeldAxe:true}});
+  try{
+    const before=performance.now();
+    assert.equal((await strike()).damageConfirmed,true);
+    assert.equal(writes.includes('held_item_slot'),false);
+    assert.ok(c.nextAttackAt>=before+1250);
+    await assert.rejects(strike(),/cooldown|opening/i);
+    c.nextAttackAt=0;
+    c.inventory.updateSlot({windowId:0,slot:36,stateId:3,item:raw('wooden_pickaxe')});
+    await assert.rejects(strike(),/axe|opening/i);
+    assert.equal(writes.filter(n=>n==='use_entity').length,1);
+  }finally{await c.close();}
+});
+test('dragon sword contact stays inside reach, rechecking visibility and entity after cooldown',async()=>{
+  const c=new OMConnect(),hits=[],aims=[];
+  c.state={...c.state,status:'ready',position:{x:.5,y:64,z:.5},velocity:{x:0,y:0,z:0},onGround:true,health:20,food:20,dimension:'minecraft:the_end'};
+  const item={itemCount:1,itemId:c.registry.itemsByName.iron_sword.id,addedComponentCount:0,removedComponentCount:0,components:[],removeComponents:[]};
+  c.inventory.updateSlot({windowId:0,slot:36,stateId:1,item});
+  const dragon={id:'42',name:'ender_dragon',position:{x:-2.85,y:66.6,z:.5},yaw:90,pitch:0,metadata:{phase:6,health:200}};
+  c.entities.set(42,dragon);c.client={state:'play',end(){}};
+  c.lookAt=p=>aims.push(p);
+  c.write=(name,packet)=>{if(name==='use_entity'){hits.push(packet.target);dragon.metadata.health-=6;}};
+  const strike=()=>c.execute({skill:'attackDragon',args:{entityId:'42',critical:false}});
+  try{
+    c.world.blockAt=flat;
+    assert.equal((await strike()).damageConfirmed,true);
+    assert.ok(aims[0].x>3.15&&Math.hypot(aims[0].x-.5,aims[0].y-65.62,aims[0].z-.5)<3);
+    c.world.blockAt=p=>p.x===2?stone:air;
+    await assert.rejects(strike(),/distance/);
+    c.world.blockAt=flat;
+    dragon.position.x=-4;
+    c.nextAttackAt=performance.now()+125;
+    setTimeout(()=>c.entities.delete(42),20);
+    await assert.rejects(strike(),/changed/);
+    assert.deepEqual(hits,[43]);
+  }finally{await c.close();}
+});
+
 test('crystal removal is reported separately from confirmation of our arrow',async()=>{
   const {c,packets}=armed('bow');
   Object.assign(c.entities.get(42),{name:'end_crystal'});

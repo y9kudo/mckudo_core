@@ -7,6 +7,8 @@ import {confirmedReturn} from './expedition-evidence.js';
 import {recordHomeTrail,homeReturnWaypoint} from './home-route.js';
 import {isAir,isFullBlock} from './navigation.js';
 import {findPortalSite,portalWorkPosition} from './portal-site.js';
+import {surfaceCourse} from './terrain-traveller.js';
+import {crystalReserve,crystalWeapon,travelStock} from './travel-supplies.js';
 const fields = { resources: ['targets'], netherResources:['targets','exploreDistance'], shelter:['repairEntrance'], swim:['position'], navigate: ['position','range','bridge','excavate'], collect: ['item', 'count'], netherPortal: ['origin', 'axis', 'compact'], travel: ['dimension'], blazeRods: ['count'], enderPearls: ['count'], eyes: ['count'], stronghold: [], endPortal: [], dragon: [] };
 const namespaced = s => typeof s === 'string' && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(s);
 export function validateScenario(input) {
@@ -42,12 +44,21 @@ export function validateScenario(input) {
 }
 
 /** A scenario is a reactor/controller, not a Minecraft client. The application owns both. */
-export function createScenario({ scenario, catalog, taxonomy = createBlockTaxonomy(catalog), stations = {}, getBlock, explorationRadius = 24, resourceFactory, navigationFactory, strongholdSearch, dragonCombat, explorationPlanner,netherFactory,memory,isOutdoor,portalSurvey,village,travelSupplies }) {
+export function createScenario({ scenario, catalog, taxonomy = createBlockTaxonomy(catalog), stations = {}, getBlock, explorationRadius = 24, resourceFactory, navigationFactory, strongholdSearch, dragonCombat, explorationPlanner,netherFactory,memory,isOutdoor,portalSurvey,portalTraveller,maxY=320,village,travelSupplies }) {
   const definition = validateScenario(scenario), completed = [], resources = new Map(), origins = new Map(), shelters=new Map(), visited = [], portals = new Map();
   const navigation=new Map(),nether=new Map();let activeNether=null;
   let activeVillage=null;
   let recoveryPortalUntil=0;
   const rejectedSites=new Set();
+  let portalHeading;
+  function rejectEmptySite(step,site,reason){
+    rejectedSites.add(site.dimension+'/'+blockKey(site.origin)+'/'+site.axis);
+    if(rejectedSites.size>32)rejectedSites.delete(rejectedSites.values().next().value);
+    origins.delete(step.id);
+    for(const key of navigation.keys())if(key.startsWith(step.id+':portal:'))navigation.delete(key);
+    activeNavigation=null;
+    return idle(reason);
+  }
   function rememberShelter(id,origin,wood){
     if(!definition.steps.some(s=>s.id===id&&s.type==='shelter')||shelters.has(id)||
       typeof wood!=='string'||!/^[a-z][a-z_]{0,31}$/.test(wood)||
@@ -127,15 +138,24 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
     }
     const inv = o.inventory || {}, blocks = o.world?.sampledBlocks || [];
     let foraging=false;
+    if(portalSurvey&&step.type==='resources'&&step.targets['minecraft:obsidian']&&o.dimension==='minecraft:overworld'){
+      portalSurvey.observe?.(o);
+      const meal=travelSupplies?.react(o,{mealsOnly:true});
+      if(meal?.action){activeVillage=travelSupplies;return meal;}
+    }
     if(village&&(step.type==='stronghold'||step.type==='resources'&&(step.targets['minecraft:arrow']||step.targets['minecraft:bow']))){
-      const arrows=step.targets?.['minecraft:arrow']??128;
       const allowSnow=step.type==='stronghold'&&!!portalSurvey&&definition.steps.some(s=>s.type==='dragon');
-      const stocking=allowSnow&&!!portalSurvey.exportMemory().portal;
-      const kit=stocking&&travelSupplies?.departure?.(o);
+      if(step.type==='stronghold')portalSurvey?.observe?.(o);
+      const stock=allowSnow?(travelSupplies?.stock?.(o)??travelStock(o)):null;
+      const arrows=step.targets?.['minecraft:arrow']??(stock?Math.max(0,crystalReserve-stock.snow):128);
+      const portal=allowSnow&&portalSurvey.exportMemory().portal;
+      const stocking=!!portal;
+      const kit=stocking&&travelSupplies?.departure?.(o,portal);
       if(kit?.ready)return portalSurvey.react(o,homeAnchor);
       const supplies=travelSupplies?.react(o,{arrows,stocking,allowSnow});
       if(supplies?.action){activeVillage=travelSupplies;return supplies;}
-      const shop=allowSnow&&inv['minecraft:snowball']>=32?null:village.react(o,{arrows,wantBow:true});
+      const shop=stock&&crystalWeapon(stock)?null:village.react(o,{arrows,wantBow:true,
+        replaceBow:!!stock&&!stock.bow&&inv['minecraft:bow']>0});
       if(shop?.action){activeVillage=village;return shop;}
       if(step.type==='resources'&&step.targets['minecraft:arrow']&&step.targets['minecraft:bow']){
         const search=travelSupplies?.roam?.(o,homeAnchor,{arrows});
@@ -289,7 +309,7 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       if (!['minecraft:overworld', 'minecraft:the_nether'].includes(o.dimension)) return idle("A Nether portal requires the Overworld or the Nether.");
       let site=step.origin?step:origins.get(step.id);
       if(!site){
-        if(rejectedSites.size&&navigationFactory&&homeAnchor&&o.dimension==='minecraft:overworld'&&
+        if(!portalTraveller&&rejectedSites.size&&navigationFactory&&homeAnchor&&o.dimension==='minecraft:overworld'&&
            homeAnchor.y-o.self.position.y>8&&!isOutdoor?.(o.self.position)){
           const key=step.id+':portal-surface';
           if(!navigation.has(key))navigation.set(key,navigationFactory({id:key,type:'navigate',position:homeAnchor,range:3,bridge:false,excavate:true}));
@@ -302,7 +322,24 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
         }
         const found=findPortalSite({position:o.self?.position,getBlock,axis:step.axis,
           excluded:(origin,axis)=>rejectedSites.has(o.dimension+'/'+blockKey(origin)+'/'+axis)});
+        if(!found&&portalTraveller&&getBlock&&o.self?.position&&o.dimension==='minecraft:overworld'){
+          // A two-high tunnel can have walkable frontiers forever. Recheck
+          // the footprint on every step of a climb, even above the old camp.
+          const {x,y,z}=o.self.position,p={x:Math.floor(x),y:Math.floor(y),z:Math.floor(z)};
+          if(!portalHeading){
+            const dx=(homeAnchor?.x??p.x)-p.x,dz=(homeAnchor?.z??p.z)-p.z;
+            const d=Math.hypot(dx,dz);
+            portalHeading=d>8?{x:Math.round(32*dx/d),z:Math.round(32*dz/d)}:{x:32,z:0};
+          }
+          const {goal,vertical}=surfaceCourse(p,{x:p.x+portalHeading.x,y:p.y,z:p.z+portalHeading.z},getBlock,maxY);
+          activeNavigation=portalTraveller;
+          const move=portalTraveller.react(o,goal,{vertical,reason:vertical?
+            'Climb out of the tunnel to find space for the portal.':'Look for a level portal foundation in new terrain.'});
+          if(move?.action)return move;
+          activeNavigation=null;
+        }
         if(!found)return getBlock?explore(o,'surface'):idle('No observed portal site. Supply a block reader or a frame origin.');
+        portalHeading=null;
         site={...found,dimension:o.dimension};
         origins.set(step.id,site);
       }
@@ -310,6 +347,14 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       const b = createNetherPortalBlueprint({ origin: site.origin, axis: site.axis, compact: step.compact });
       const observed = Object.fromEntries([...b.cells, ...b.air].map(p => [blockKey(p), o.world?.blocks?.[blockKey(p)] ?? nameAt(p)]));
       const plan = planNetherPortal({ blueprint: b, blocks: observed, inventory: inv });
+      // A night camp or another builder may have occupied an empty site
+      // while we approached it. Preserve both the obstruction and any
+      // started frame. Never infer an empty frame from unloaded blocks.
+      if(!step.origin&&plan.conflicts?.length&&plan.unknown?.length===0&&
+         b.cells.every(p=>observed[blockKey(p)]!==p.block)&&
+         b.air.every(p=>observed[blockKey(p)]!=='minecraft:nether_portal')){
+        return rejectEmptySite(step,site,'The unused portal site is now occupied. Look for another opening.');
+      }
       if (plan.status === 'completed') {
         const position=plan.entrance;
         portals.set(o.dimension+'/'+blockKey(position),{dimension:o.dimension,name:'minecraft:nether_portal',position});
@@ -331,13 +376,7 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
             if(!result.action&&activeNavigation.snapshot?.().status==='blocked'){
               if(!excavate)continue;
               if(b.cells.every(p=>['minecraft:air','minecraft:cave_air','minecraft:void_air'].includes(observed[blockKey(p)]))){
-                rejectedSites.add(o.dimension+'/'+blockKey(site.origin)+'/'+site.axis);
-                if(rejectedSites.size>32)rejectedSites.delete(rejectedSites.values().next().value);
-                origins.delete(step.id);
-                navigation.delete(key);
-                navigation.delete(step.id+':portal:'+blockKey(stance)+':false');
-                activeNavigation=null;
-                return idle('This empty portal site is unreachable. Look for another opening.');
+                return rejectEmptySite(step,site,'This empty portal site is unreachable. Look for another opening.');
               }
             }
             return {...result,reason:excavate?'Open a supported route to the portal work area.':'Walk to the portal work area.'};
@@ -352,6 +391,11 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       if (o.dimension === step.dimension) {
         if (afterDragon && !confirmedReturn(o.endgame)) return idle('No confirmed exit through the End fountain.');
         return null;
+      }
+      if(portalSurvey&&definition.steps[index]===step&&o.dimension==='minecraft:overworld'&&
+          step.dimension==='minecraft:the_nether'&&definition.steps[index+1]?.type==='netherResources'){
+        const meal=travelSupplies?.react(o,{mealsOnly:true,stocking:true});
+        if(meal?.action){activeVillage=travelSupplies;return meal;}
       }
       const exiting = o.dimension === 'minecraft:the_end' && step.dimension === 'minecraft:overworld';
       const drop=step.dimension==='minecraft:the_end'&&portalSurvey?.ready(o);
@@ -368,6 +412,12 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
           for(let i=0;i<21&&nameAt({...entry,y:entry.y-1})===expected;i++)entry.y--;
           const here=o.self.position;
           if(Math.hypot(entry.x-here.x,entry.z-here.z)>5||Math.abs(entry.y-here.y)>2){
+            if(portalTraveller&&o.dimension==='minecraft:overworld'&&Math.hypot(entry.x-here.x,entry.z-here.z)>28){
+              activeNavigation=portalTraveller;
+              const segment=portalTraveller.react(o,entry,{reason:'Follow short surface segments to the observed portal.'});
+              if(segment?.action)return segment;
+              activeNavigation=null;
+            }
             const site=[...origins.values()].find(s=>s.dimension===o.dimension&&s.origin.y+1===entry.y&&
               [1,2].some(i=>s.origin.x+(s.axis==='x'?i:0)===entry.x&&s.origin.z+(s.axis==='z'?i:0)===entry.z));
             const pad=site&&portalWorkPosition(site,here,getBlock);
@@ -402,6 +452,13 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
         }
         // Never enter an old coordinate without confirming the current block.
         if (actual && nameAt(p) === expected && Math.hypot(p.x-o.self.position.x,p.y-o.self.position.y,p.z-o.self.position.z)<=96) return enter(p,"Return to previously observed and retested portal.");
+        if(portalTraveller&&expected==='minecraft:nether_portal'&&o.dimension==='minecraft:overworld'&&
+          (!actual||nameAt(p)===expected)&&distanceTo(remembered)>32){
+          activeNavigation=portalTraveller;
+          const route=portalTraveller.react(o,p,{reason:'Retrace the surface route to the remembered portal before rechecking its frame.'});
+          if(route?.action)return route;
+          activeNavigation=null;
+        }
         return explore(o,'surface',p);
       }
       if (exiting && Math.hypot(o.self.position.x, o.self.position.z) > 10) {
@@ -441,6 +498,12 @@ export function createScenario({ scenario, catalog, taxonomy = createBlockTaxono
       return act('fillEndFrame', frame.position, "Fill in the frame and wait for server confirmation.");
     }
     if (step.type === 'dragon') {
+      const entry=definition.steps[index-1];
+      if(o.dimension==='minecraft:overworld'&&!o.endgame?.dragonDeath?.confirmed&&
+         entry?.type==='travel'&&entry.dimension==='minecraft:the_end'&&portalSurvey?.recover){
+        if(portalSurvey.ready(o))return reactStep(entry,o);
+        return portalSurvey.recover(o);
+      }
       if (dragonCombat) return dragonCombat.react(o);
       const decision = dragonDecision(o);
       if (decision.mode === 'completed') return null;

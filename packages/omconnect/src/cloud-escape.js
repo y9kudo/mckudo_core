@@ -4,6 +4,25 @@ import {leaseNavigationRoute} from './route-lease.js';
 const margin=(p,e)=>Math.hypot(p.x-e.position.x,p.z-e.position.z)-
   Math.min(12,Math.max(1,e.metadata?.radius||3));
 
+/** Supports both the public observation and a live entity. */
+export function breathCoversCell(p,e){
+  return e.name==='area_effect_cloud'&&e.position&&Math.abs(p.y-e.position.y)<4&&
+    Math.hypot(p.x+.5-e.position.x,p.z+.5-e.position.z)<(e.radius||e.metadata?.radius||3)+2;
+}
+
+/** Reject a straightened segment that cuts across a planned detour. */
+export function crossesBreath(p,d,length,entities,start){
+  const norm=Math.hypot(d.x,d.z);
+  if(!norm||!length)return false;
+  const x=d.x/norm,z=d.z/norm;
+  for(const e of entities){
+    if(e.name!=='area_effect_cloud'||!e.position||breathCoversCell(start,e))continue;
+    const t=Math.min(length,Math.max(0,(e.position.x-p.x)*x+(e.position.z-p.z)*z));
+    if(breathCoversCell({x:p.x+x*t-.5,y:p.y,z:p.z+z*t-.5},e))return true;
+  }
+  return false;
+}
+
 /** Leave a breath cloud by the nearest confirmed exit. Never backpedal
  * blindly, even if the apparent escape direction points over the void.
  */

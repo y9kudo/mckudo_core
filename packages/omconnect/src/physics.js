@@ -1,7 +1,7 @@
 import { environmentAt } from './environment.js';
 import {predictElytraTick} from './vectorize.js';
 import {bodyBounds as bounds,collisionShapes,FULL_CUBE,supportAt,volumeClearance} from './traversal.js';
-import {soulSandOffset} from './ground-height.js';
+import {bedOffset,soulSandOffset,stairRise} from './ground-height.js';
 const shift = (b, axis, v) => { b['min' + axis] += v; b['max' + axis] += v; };
 const intersects = (a, b, k) => ['X', 'Y', 'Z'].filter(n => n !== k).every(n => a['max' + n] > b['min' + n] + 1e-7 && a['min' + n] < b['max' + n] - 1e-7);
 // Grounded sneaking clips horizontal motion to observed collision support. An
@@ -78,18 +78,32 @@ export function stepPhysics(state, control, getBlock) {
       if (move > 0 && box['max' + axis] <= b['min' + axis] + 1e-7) move = Math.min(move, b['min' + axis] - box['max' + axis]);
       if (move < 0 && box['min' + axis] >= b['max' + axis] - 1e-7) move = Math.max(move, b['max' + axis] - box['min' + axis]);
     }
-    // A walk from the recessed soul sand surface meets the side of an
+    // A walk from a recessed surface can meet the side of an
     // ordinary floor. Lift only for a short, grounded, fully observed step.
     if (axis !== 'Y' && onGround && state.onGround && !liquid && !gliding && !creativeFlying &&
-        Math.abs(move-before)>1e-7 && Math.abs(before)<=.4 && environment.support==='soul_sand') {
+        Math.abs(move-before)>1e-7 && Math.abs(before)<=.4 &&
+        (environment.support==='soul_sand'||environment.support?.endsWith('_bed'))) {
       const base={x:Math.floor(p.x),y:Math.floor(p.y),z:Math.floor(p.z)};
-      const rise=soulSandOffset(getBlock(base));
+      const baseBlock=getBlock(base),rise=soulSandOffset(baseBlock)||bedOffset(baseBlock);
       if (rise && Math.abs(p.y+rise-base.y-1)<1e-7) {
         const raised={...p,y:base.y+1}, next={...raised,[k]:p[k]+before};
         const clearance=volumeClearance({position:next,getBlock});
         if (clearance.clear && !clearance.water && volumeClearance({position:raised,getBlock}).clear &&
             supportAt({position:next,getBlock,tolerance:.001}).supported) {
           shift(box,'Y',rise); p.y=raised.y; move=before;
+        }
+      }
+    }
+    if(axis!=='Y'&&onGround&&state.onGround&&!liquid&&!gliding&&!creativeFlying&&
+       Math.abs(move-before)>1e-7&&Math.abs(before)<=.4){
+      const edge={...p,[k]:p[k]+before+Math.sign(before)*.3};
+      const rise=stairRise(getBlock({x:Math.floor(edge.x),y:Math.floor(edge.y),z:Math.floor(edge.z)}));
+      if(rise?.[k]===Math.sign(before)&&Math.abs(2*p.y-Math.round(2*p.y))<1e-7){
+        const raised={...p,y:p.y+.5},next={...raised,[k]:p[k]+before};
+        const clear=volumeClearance({position:next,getBlock});
+        if(clear.clear&&!clear.water&&volumeClearance({position:raised,getBlock}).clear&&
+            supportAt({position:next,getBlock,tolerance:.001}).supported){
+          shift(box,'Y',.5);p.y=raised.y;move=before;
         }
       }
     }
@@ -100,9 +114,19 @@ export function stepPhysics(state, control, getBlock) {
         onGround = true;
         const support = getBlock({ x: Math.floor(p.x), y: Math.floor(p.y - .05), z: Math.floor(p.z) });
         if ((support?.name || support?.id)?.replace(/^minecraft:/, '') === 'slime_block' && !control.sneak) velocity.y = -before;
-      } else if (axis !== 'Y') horizontalCollision = true;
+      } else if (axis !== 'Y') {
+        // Derive the centre from the clipped face. Adding a rounded
+        // displacement twice can put it a floating point step inside a wall.
+        p[k] = before < 0 ? box['min' + axis] + .3 : box['max' + axis] - .3;
+        horizontalCollision = true;
+      }
     }
   }
+  // A reset velocity produces no vertical collision on the first tick. Recheck
+  // contact across the footprint after moving, including at a narrow ledge.
+  if (!onGround && state.onGround && state.velocity.y === 0 && velocity.y === 0 &&
+      !control.jump && !liquid && !creativeFlying && !climbing && !web)
+    onGround = supportAt({position:p,getBlock,tolerance:1e-7}).supported;
   const after = environmentAt(p, getBlock);
   if(gliding)return {...state,position:p,velocity,onGround,horizontalCollision,sprinting:false,sneaking:false,gliding:!onGround&&!liquid,frozen:false,environment:after};
   if(creativeFlying)return {...state,position:p,velocity,onGround,horizontalCollision,sprinting:false,sneaking:false,frozen:false,environment:after};

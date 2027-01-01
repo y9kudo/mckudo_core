@@ -5,9 +5,11 @@ const parents = { logs: ['tree', 'wood'], leaves: ['tree', 'vegetation'], saplin
   deepslate_ores: ['ores'], ores: ['mineral'], stone: ['mineral', 'building'], soils: ['terrain'], crops: ['vegetation', 'food_source'],
   stairs: ['building'], slabs: ['building'], fences: ['building'], doors: ['building'], glass: ['building'], wool: ['building'],
   workstations: ['interactive'], containers: ['interactive'], liquids: ['hazards'], falling: ['terrain'], rails: ['transport'], redstone: ['interactive'] };
+const logMaterial=/(?:_log|_wood|_hyphae)$|^(?:log2?|(?:stripped_)?(?:crimson_stem|warped_stem|bamboo_block))$/;
+export const isLogMaterial=id=>logMaterial.test(id.replace(/^minecraft:/,''));
 const rules = [
   ['beds', /_bed$/],
-  ['logs', /(?:_log|_wood|_hyphae)$|^(?:log2?|(?:stripped_)?(?:crimson_stem|warped_stem|bamboo_block))$/], ['leaves', /_leaves$|^leaves2?$/], ['saplings', /(?:_sapling|propagule)$|^sapling$/], ['planks', /_planks$|^planks$/],
+  ['logs', logMaterial], ['leaves', /_leaves$|^leaves2?$/], ['saplings', /(?:_sapling|propagule)$|^sapling$/], ['planks', /_planks$|^planks$/],
   ['ores', /(?:_ore|ancient_debris)$/], ['deepslate_ores', /^deepslate_.*_ore$/], ['stairs', /_stairs$/], ['slabs', /_slab$/],
   ['fences', /_fence(?:_gate)?$/], ['doors', /(?:_door|_trapdoor)$/], ['glass', /glass(?:_pane)?$/], ['wool', /_wool$/],
   ['stone', /^(?:stone|cobblestone|cobbled_deepslate|deepslate|granite|diorite|andesite|tuff|blackstone|basalt|end_stone|netherrack)$/],

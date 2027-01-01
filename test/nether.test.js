@@ -14,6 +14,142 @@ const fixture=(targets={'blaze_rod':1},extra={})=>{
   return {blocks,client,o,r:createNetherReactor({client,catalog,targets,...extra})};
 };
 
+test('a survey interrupted on fortress stairs gets a reversible route to a real landing',()=>{
+  const {client,o,r,blocks}=fixture({quartz:2},{resourceFactory:()=>({react:()=>({action:null})}),
+    explorationPlanner:{poll:()=>({status:'waiting'})}});
+  const step={name:'nether_brick_stairs',boundingBox:'block',shapes:[[0,0,0,1,.5,1],[0,.5,0,.5,1,1]],
+    getProperties:()=>({shape:'straight',facing:'west',half:'bottom',waterlogged:false})};
+  client.world.blockAt=p=>blocks.get([p.x,p.y,p.z].join(','))??air;
+  o.self.position={x:.58,y:65,z:.85};
+  o.self.onGround=true;o.inventory['minecraft:diamond_pickaxe']=1;
+  for(let x=-1;x<=3;x++)blocks.set([x,64-x,0].join(','),step);
+  for(const x of [4,5])blocks.set([x,60,0].join(','),solid('nether_bricks'));
+  blocks.set('5,60,1',solid('nether_quartz_ore'));
+  const a=r.react(o).action;
+  assert.equal(a?.skill,'navigate');
+  assert.deepEqual([a.args.x,a.args.y,a.args.z],[4,61,0]);
+  assert.equal(a.args.bridge,false);
+  assert.equal(a.args.excavate,false);
+  blocks.set('2,63,0',solid('nether_bricks'));
+  assert.notEqual(r.react(o)?.action?.args.x,4);
+});
+
+test('a quartz expedition can descend through a dry fortress pier only with explicit structure edits',()=>{
+  for(const mode of ['default','protected','region','allowed']){
+    const {client,o,r,blocks}=fixture({quartz:1},{
+      resourceFactory:()=>({react:()=>({action:null})}),explorationPlanner:{poll:()=>({status:'waiting'})}
+    });
+    Object.assign(o.self,{position:{x:.5,y:64,z:.5},onGround:true});
+    o.inventory['minecraft:iron_pickaxe']=1;
+    client.state={dimension:o.dimension};
+    if(mode!=='default')client.protection=new OMProtection({structures:mode==='protected',regions:mode==='region'?
+      [{id:'keep',dimension:o.dimension,min:{x:-18,y:61,z:-18},max:{x:18,y:63,z:18}}]:[]});
+    const seen=new Set(),key=p=>[p.x,p.y,p.z].join(',');
+    client.world.blockAt=p=>blocks.get(key(p))??(p.y>=64?air:solid(p.y>=61?'nether_bricks':p.y>=59?'soul_soil':'netherrack'));
+    blocks.set('7,57,0',solid('nether_quartz_ore'));
+    let found=false;
+    for(let i=0;i<48;i++){
+      const h=o.self.position;
+      seen.add([Math.floor(h.x),h.y-1,Math.floor(h.z)].join(','));
+      const action=r.react(o)?.action;if(!action)break;
+      const p=action.args;
+      if(action.skill==='dig'){
+        assert.equal(mode,'allowed');
+        assert.equal(seen.has(key(p)),false);
+        assert.equal(client.world.blockAt(p).name,p.block.slice(10));
+        if(p.block==='minecraft:nether_quartz_ore'){found=true;break;}
+        blocks.set(key(p),air);
+      }else if(action.skill==='navigate'){
+        if(mode!=='allowed')break;
+        assert.equal(client.world.blockAt(p).name,'air');
+        assert.notEqual(client.world.blockAt({...p,y:p.y-1}).name,'air');
+        assert.ok(Math.abs(h.y-p.y)<=1&&Math.hypot(h.x-p.x-.5,h.z-p.z-.5)<=1);
+        o.self.position={x:p.x+.5,y:p.y,z:p.z+.5};
+      }else break;
+      r.recordResult({outcome:'success'},action);
+    }
+    assert.equal(found,mode==='allowed',mode);
+  }
+});
+
+test('a quartz expedition reaches a buried vein from solid ground instead of moving out along a thin ledge',()=>{
+  const {client,o,r,blocks}=fixture({netherrack:5,quartz:2},{
+    resourceFactory:()=>({react:()=>({action:null})}),explorationPlanner:{poll:()=>({status:'waiting'})}
+  });
+  Object.assign(o.self,{position:{x:.5,y:64,z:.5},onGround:true});
+  o.inventory['minecraft:iron_pickaxe']=1;
+  const key=p=>[p.x,p.y,p.z].join(',');
+  for(let x=1;x<=10;x++){
+    blocks.set(x+',62,0',air);
+    blocks.set(x+',61,0',{...air,name:'lava'});
+  }
+  for(const z of [0,1])blocks.set('-6,60,'+z,solid('nether_quartz_ore'));
+  const visited=[];
+  for(let n=0;n<45;n++){
+    const a=r.react(o).action,p=a?.args;
+    if(!a)break;
+    const start=o.self.position;
+    if(a.skill==='navigate'){
+      assert.ok(p.x<=0,'do not prospect along the exposed shelf');
+      assert.ok(Math.abs(p.y-start.y)<=1);
+      assert.equal(client.world.blockAt(p).name,'air');
+      assert.equal(client.world.blockAt({...p,y:p.y-1}).name,'netherrack');
+      o.self.position={x:p.x+.5,y:p.y,z:p.z+.5};
+      visited.push(key(p));
+    }else{
+      assert.equal(a.skill,'dig');
+      assert.ok(Math.floor(start.x)!==p.x||Math.floor(start.z)!==p.z||p.y>=start.y);
+      const id=client.world.blockAt(p).name;
+      assert.equal(p.block,'minecraft:'+id);
+      const item=id==='nether_quartz_ore'?'minecraft:quartz':'minecraft:netherrack';
+      o.inventory[item]=(o.inventory[item]||0)+1;
+      blocks.set(key(p),air);
+    }
+    r.recordResult({outcome:'success'},a);
+  }
+  assert.equal(r.snapshot().status,'completed');
+  assert.ok(visited.length>1);
+  assert.equal(o.inventory['minecraft:quartz'],2);
+  assert.ok(o.inventory['minecraft:netherrack']>=5);
+});
+
+test('a return stair is not the next block of netherrack even when a second vein lies underneath',()=>{
+  const {client,o,r,blocks}=fixture({quartz:1,netherrack:2},{
+    resourceFactory:()=>({react:()=>({action:null})}),explorationPlanner:{poll:()=>({status:'waiting'})}
+  });
+  o.inventory['minecraft:iron_pickaxe']=1;
+  o.self.position={x:1.5,y:64,z:.5};
+  blocks.set('0,63,0',air);
+  blocks.set('2,60,0',solid('nether_quartz_ore'));
+  r.react(o);
+  o.self.position={x:.5,y:63,z:.5};
+  const a=r.react(o).action;
+  assert.ok(a);
+  assert.notDeepEqual([a.args.x,a.args.y,a.args.z],[1,63,0]);
+  assert.equal(client.world.blockAt({x:1,y:63,z:0}).name,'netherrack');
+});
+
+test('after collecting the samples a miner extends the measured survey away from the entrance',()=>{
+  const {client,o,r,blocks}=fixture({quartz:2},{exploreDistance:6,
+    explorationPlanner:{poll:()=>({status:'waiting'})}});
+  o.inventory={'minecraft:iron_pickaxe':1,'minecraft:quartz':2};
+  o.self.position={x:.5,y:64,z:.5};
+  r.react(o);
+  o.self.position={x:-3.5,y:60,z:.5};
+  for(const y of [60,61]){
+    blocks.set('-4,'+y+',0',air);
+    blocks.set('-3,'+y+',0',air);
+    blocks.set('-5,'+y+',0',solid('nether_quartz_ore'));
+  }
+  const step=r.react(o).action;
+  assert.equal(step.skill,'dig');
+  assert.equal(step.args.x,-5);
+  assert.equal(step.args.y,61);
+  assert.equal(step.args.block,'minecraft:nether_quartz_ore');
+  blocks.set('-6,61,0',{...air,name:'lava'});
+  assert.notEqual(r.react(o).action?.args.x,-5,'do not open a lava pocket');
+});
+
 function wallFixture(){
   const f=fixture();
   f.client.state={dimension:f.o.dimension};
@@ -191,6 +327,37 @@ test('an injured hunter without food uses an authorized return and restocks befo
   assert.equal(ctl.reactor.react(o).action?.skill,'eat');
   assert.deepEqual(ctl.snapshot().completed,['food','enter']);
   assert.equal(ctl.snapshot().current,'hunt');
+});
+
+test('a distant respawn follows the remembered Nether approach and rechecks the portal before use',()=>{
+  const trip={id:'cross',type:'travel',dimension:'minecraft:the_nether'};
+  const hunt={id:'hunt',type:'netherResources',targets:{'minecraft:quartz':2}};
+  const scenario={schemaVersion:1,name:'Recover across dimensions',steps:[trip,hunt]};
+  const p={x:212,y:71,z:160},portal={name:'minecraft:nether_portal',position:p};
+  const o={dimension:'minecraft:overworld',self:{position:{...p},health:20,food:20},inventory:{},world:{sampledBlocks:[portal]}};
+  let current=portal;
+  const getBlock=q=>q.x===p.x&&q.y===p.y&&q.z===p.z?current:air;
+  const ctl=createScenario({scenario,catalog,getBlock});
+  assert.equal(ctl.reactor.react(o).action.skill,'enterPortal');
+  ctl.reactor.react({...o,dimension:trip.dimension,world:{sampledBlocks:[]}});
+  o.world.sampledBlocks=[];o.self.position={x:-1,y:64,z:8};current=null;
+  const portalTraveller={react:(obs,target)=>({action:{skill:'navigate',args:{x:12,y:64,z:17}},reason:JSON.stringify(target)})};
+  const resume=createScenario({scenario,catalog,getBlock,portalTraveller,memory:ctl.exportMemory()});
+  const plan=resume.reactor.react(o);
+  assert.equal(plan.action?.skill,'navigate');
+  assert.deepEqual(JSON.parse(plan.reason),p);
+  assert.deepEqual(resume.snapshot().completed,['cross']);
+  current=portal;o.self.position={x:154,y:64,z:108};
+  const navigationFactory=()=>({react:()=>({action:null,reason:'Search limit'}),snapshot:()=>({status:'blocked'})});
+  const near=createScenario({scenario,catalog,getBlock,portalTraveller,navigationFactory,memory:ctl.exportMemory()});
+  assert.equal(near.reactor.react(o).action?.skill,'navigate');
+  o.world.sampledBlocks=[portal];
+  assert.equal(near.reactor.react(o).action?.skill,'navigate');
+  o.world.sampledBlocks=[];
+  o.self.position={...p};current=air;
+  assert.equal(resume.reactor.react(o).action,null);
+  current=portal;
+  assert.equal(resume.reactor.react(o).action.skill,'enterPortal');
 });
 
 test('a return to the Overworld mid-hunt reuses the last required travel step without completing the hunt',()=>{

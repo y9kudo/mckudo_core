@@ -5,6 +5,7 @@ import blockLoader from 'prismarine-block';
 import { OMConnect } from '../src/client.js';
 import { stepPhysics } from '../src/physics.js';
 import { planRoute } from '../src/navigation.js';
+import { cloudEscape } from '../src/cloud-escape.js';
 import { SmoothLook, rotateToward, bridgeMaterials, safeCorridor, travelControl, combatControl, executeNavigate,personalSpaceControl,groundAnchor,settleGround } from '../src/movement.js';
 
 const air = { name: 'air', shapes: [], boundingBox: 'empty' }, stone = { name: 'stone', shapes: [[0, 0, 0, 1, 1, 1]], boundingBox: 'block' };
@@ -17,6 +18,15 @@ test('ground anchoring only uses known full supports that already intersect the 
   assert.deepEqual(groundAnchor({x:-.2,y:1,z:.5},terrain),{x:0,y:1,z:0});
   assert.equal(groundAnchor({x:-.31,y:1,z:.5},terrain),null);
   assert.equal(groundAnchor({x:-.2,y:1,z:.5},()=>null),null);
+});
+
+test('a stationary vertical tick keeps actual footprint contact but does not invent a floor',()=>{
+  const terrain=p=>p.y<1&&p.x>=0?stone:air;
+  const at=x=>({...initial(),position:{x,y:1,z:.5},velocity:{x:0,y:0,z:0}});
+  assert.equal(stepPhysics(at(-.2),{},terrain).onGround,true);
+  assert.equal(stepPhysics(at(-.31),{},terrain).onGround,false);
+  assert.equal(stepPhysics(at(-.2),{jump:true},terrain).onGround,false);
+  assert.equal(stepPhysics({...at(-.2),onGround:false},{},terrain).onGround,false);
 });
 
 test('a body grounded at a mined edge aligns through physics before route planning',async()=>{
@@ -131,6 +141,80 @@ function simulatedClient(getBlock, items = []) {
   }, 5);
   return { c, samples, cleanup: () => clearInterval(c.timer) };
 }
+
+test('straight fortress stairs support a grounded descent and return without sprinting or jumping',async()=>{
+  const stair=Block.fromProperties('nether_brick_stairs',{occupied:false,shape:'straight',half:'bottom',facing:'west',waterlogged:false},0);
+  const terrain=p=>{
+    if(p.z!==0||p.x<0||p.x>6)return stone;
+    const height=Math.max(1,6-Math.max(0,p.x-1));
+    if(p.y===height-1&&p.x>0&&p.x<6)return stair;
+    return p.y>=height&&p.y<height+3?air:stone;
+  };
+  const {c,samples,cleanup}=simulatedClient(terrain);
+  c.state.position={x:2.58,y:5,z:.63};
+  try{
+    for(const [x,y] of [[6,1],[0,6]]){
+      const result=await executeNavigate(c,{x,y,z:0,range:0,bridge:false,excavate:false,maxDrop:1,
+        sprint:false,sprintJump:false},AbortSignal.timeout(3500));
+      assert.ok(result.ok);
+      assert.ok(Math.abs(c.state.position.x-x-.5)<.25);
+      assert.equal(c.state.position.y,y);
+      assert.ok(c.state.onGround);
+    }
+    assert.ok(samples.some(s=>s.position.y===4.5));
+    assert.ok(samples.every(s=>!s.jumping&&!s.sprinting));
+  }finally{cleanup();}
+});
+
+test('a stair route rejects unknown geometry, water, corners, a backward flight and a low ceiling',()=>{
+  const start={x:0,y:1,z:0},goal={x:1,y:2,z:0};
+  for(const [opts,valid] of [[{},true],[{waterlogged:true},false],[{half:'top'},false],[{facing:'west'},false],[{shape:'outer_left'},false],[{ceiling:true},false],[{invalid:true},false]]){
+    const b=Block.fromProperties('oak_stairs',{shape:'straight',half:'bottom',facing:'east',waterlogged:false,...opts},0);
+    if(opts.invalid)b.shapes=[[0,0,0,1,.5,1]];
+    const getBlock=p=>p.z!==0||p.x<0||p.x>1?null:p.y===1&&p.x===1?b:p.y<1||opts.ceiling&&p.y===3?stone:air;
+    assert.equal(planRoute({start,goal,getBlock,maxDrop:1}).status,valid?'planned':'blocked',JSON.stringify(opts));
+  }
+});
+
+test('wake on a bed in a narrow tunnel and walk off onto an adjacent floor without a jump',async()=>{
+  const bed=Block.fromProperties('white_bed',{occupied:false,part:'foot',facing:'west'},0);
+  const terrain=p=>p.z===0&&[0,1].includes(p.x)?(p.y===1&&p.x===0?bed:p.y===2||p.y===3?air:stone):stone;
+  const {c,samples,cleanup}=simulatedClient(terrain);
+  c.state.position.y=1.5625;
+  try{
+    const result=await executeNavigate(c,{x:1,y:2,z:0,range:0,bridge:false,excavate:false,
+      sprint:false,sprintJump:false},AbortSignal.timeout(3000));
+    assert.ok(result.ok);
+    assert.ok(c.state.position.x>1.3);
+    assert.equal(c.state.position.y,2);
+    assert.ok(c.state.onGround);
+    assert.ok(samples.every(s=>!s.jumping&&!s.sprinting));
+  }finally{cleanup();}
+});
+
+test('End ground motion avoids crossing a breath pool during replanning',async()=>{
+  const {c,samples,cleanup}=simulatedClient(flat);
+  c.state.dimension='minecraft:the_end';
+  c.entities.set(8,{id:'8',name:'area_effect_cloud',position:{x:8.5,y:1,z:.5},metadata:{radius:4}});
+  try{
+    const result=await executeNavigate(c,{x:17,y:1,z:0,range:0,bridge:false,sprintJump:false},AbortSignal.timeout(5000));
+    assert.ok(result.ok);
+    assert.ok(samples.every(({position:p})=>Math.hypot(p.x-8.5,p.z-.5)>5));
+  }finally{cleanup();}
+});
+
+test('leaving an existing breath pool still works across the occupied cells',async()=>{
+  const {c,cleanup}=simulatedClient(flat);
+  c.state.dimension='minecraft:the_end';
+  c.entities.set(8,{id:'8',name:'area_effect_cloud',position:{x:.5,y:1,z:.5},metadata:{radius:4}});
+  const signal=AbortSignal.timeout(5000);
+  try{
+    const exit=await cloudEscape(c,signal);
+    assert.ok(exit);
+    assert.ok((await executeNavigate(c,exit,signal)).ok);
+    assert.ok(Math.hypot(c.state.position.x-.5,c.state.position.z-.5)>5);
+  }finally{cleanup();}
+});
 
 test('navigation runs and jumps a long straight route, then stops within the destination cell', async () => {
   const { c, samples, cleanup } = simulatedClient(flat);

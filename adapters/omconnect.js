@@ -9,6 +9,20 @@ import {shieldFaces} from '../packages/omconnect/src/combat.js';
 import {usingRangedWeapon} from '../packages/omconnect/src/shield-threats.js';
 import {verifyMinecraftAction} from '../src/action-verification.js';
 
+// Keep nearby faces, then sample different chunk sections in rounds.
+// A single underwater lava lake can contain hundreds of obsidian blocks.
+function sampleDeposits(blocks,count){
+  if(blocks.length<=count)return blocks;
+  const sections=new Map();
+  const ranked=blocks.map((block,index)=>{
+    const {x,y,z}=block.position,key=[x>>4,y>>4,z>>4].join('/');
+    const rank=sections.get(key)??0;
+    sections.set(key,rank+1);
+    return {block,index,rank:index<32?-1:rank};
+  });
+  return ranked.sort((a,b)=>a.rank-b.rank).slice(0,count).sort((a,b)=>a.index-b.index).map(s=>s.block);
+}
+
 export function createOMAdapter(client, { catalog = catalogFromMinecraftData(client.registry,{recipeBook:client.recipeBook}), taxonomy = createBlockTaxonomy(catalog), searchRadius = 192, trackedBlocks = ['#logs', '#ores', '#workstations', '#crops'], verifyResults = false, perception = {} } = {}) {
   if(typeof verifyResults!=='boolean')throw new Error('verifyResults must be boolean.');
   if (!Number.isInteger(searchRadius) || searchRadius < 16 || searchRadius > 512) throw new Error('searchRadius: 16–512.');
@@ -21,11 +35,13 @@ export function createOMAdapter(client, { catalog = catalogFromMinecraftData(cli
   }))];
   for (const selector of trackedBlocks.filter(s => s.startsWith('#'))) client.world.registerClass(selector.slice(1), taxonomy.members(selector.slice(1)));
   const tracked=new Set(names);
-  const reservedGroups=[['logs',32],['ores',48],['crops',16],['beds',16]].map(([group,count])=>({names:taxonomy.members(group).filter(n=>tracked.has(n)),count})).filter(g=>g.names.length);
+  const reservedGroups=[['logs',32],['ores',48],['crops',16],['beds',16]].map(([group,count])=>({group,names:taxonomy.members(group).filter(n=>tracked.has(n)),count})).filter(g=>g.names.length);
+  const criticalOres=['iron','gold','diamond'].map(metal=>['minecraft:'+metal+'_ore','minecraft:deepslate_'+metal+'_ore']
+    .filter(n=>tracked.has(n))).filter(group=>group.length);
   // These deposits are rare, and do not belong to the ore tag. Keep each
   // budget independent of ubiquitous stone, gravel pockets and ore seams.
   for(const name of ['minecraft:obsidian','minecraft:gravel']){
-    if(tracked.has(name))reservedGroups.push({names:[name],count:32});
+    if(tracked.has(name))reservedGroups.push({names:[name],count:name==='minecraft:obsidian'?128:32});
   }
   // Item IDs are fixed for this connected registry. Keep explicit zero counts without
   // cloning every catalog record (including metadata) on every observation.
@@ -57,7 +73,7 @@ export function createOMAdapter(client, { catalog = catalogFromMinecraftData(cli
     const entities=sensed.entities.map(({e,visible,visibilityReason,evidence})=>({id:String(e.id),name:e.name,kind:e.kind,position:{...e.position},velocity:{...(e.kind==='player'?client.entityMotion?.sample(e).velocity??e.velocity:e.velocity)},ownerId:e.ownerId??null,aimingRanged:usingRangedWeapon(e),blocking:shieldFaces(e,p),yaw:e.yaw??null,pitch:e.pitch??null,username:e.username??null,health:e.metadata?.health??null,phase:e.metadata?.phase??null,radius:e.metadata?.radius??null,
       visible,visibilityReason,evidence,isBaby:e.metadata?.baby===true||e.metadata?.is_baby===true,named:e.metadata?.custom_name!=null,woolColor:e.name==='sheep'?(e.metadata?.wool??0)&15:null,sheared:e.name==='sheep'?Boolean((e.metadata?.wool??0)&16):false,hostile:hostileEntity(e,{dimension:client.state.dimension,gold:sensed.gold})}));
     const inventory={};for(const item of client.inventory.items()){const id=item.item||'minecraft:'+item.name;inventory[id]=(inventory[id]||0)+item.count;}
-    return {dimension:client.state.dimension,self:{entityId:client.state.entityId,velocity:{...client.state.velocity},position:{...p},health:client.state.health,food:client.state.food,shield:client.inventory.slots[45]?.name==='shield',shieldAvailable:client.inventory.slots[45]?.name==='shield'||client.inventory.count('shield')>0,shieldDisabled:performance.now()<(client.shieldDisabledUntil||0)},entities,inventory,combat:{attackers:sensed.attackers},perception:{...sensed.metrics,...(tracker?{events:tracker.snapshot()}: {})}};
+    return {dimension:client.state.dimension,self:{entityId:client.state.entityId,onGround:client.state.onGround,velocity:{...client.state.velocity},position:{...p},health:client.state.health,food:client.state.food,shield:client.inventory.slots[45]?.name==='shield',shieldAvailable:client.inventory.slots[45]?.name==='shield'||client.inventory.count('shield')>0,shieldDisabled:performance.now()<(client.shieldDisabledUntil||0)},entities,inventory,combat:{attackers:sensed.attackers},perception:{...sensed.metrics,...(tracker?{events:tracker.snapshot()}: {})}};
   };
   return {
     perception:tracker, eyes,
@@ -68,17 +84,31 @@ export function createOMAdapter(client, { catalog = catalogFromMinecraftData(cli
       const entity = e => { const p = client.state.position; if (p && Math.hypot(e.position.x - p.x, e.position.y - p.y, e.position.z - p.z) < 48 && (usingRangedWeapon(e)||['arrow','spectral_arrow','trident','small_fireball','fireball'].includes(e.name)||Math.hypot(e.position.x-p.x,e.position.y-p.y,e.position.z-p.z)<10&&['zombie','skeleton','creeper','blaze','ghast','magma_cube','hoglin','piglin_brute'].includes(e.name))) listener(); };
       client.on('damage', damage); client.on('entity', entity); client.on('planningReady', listener); return () => { client.removeListener('damage', damage); client.removeListener('entity', entity); client.removeListener('planningReady', listener); };
     },
-    async observeThreats({ signal }) { signal.throwIfAborted(); return threats(); },
+    async observeThreats({ signal }) { signal.throwIfAborted(); return {...threats(),equipment:client.inventory.equipment()}; },
     async observe({ signal }) {
       signal.throwIfAborted(); const p = client.state.position; if (!p) throw new Error("The client hasn't received the position yet.");
       const key = `${client.state.dimension}/${Math.floor(p.x / 4)},${Math.floor(p.y / 4)},${Math.floor(p.z / 4)}`;
       if (!cached || cached.key !== key || cached.revision !== client.world.revision || Date.now() - cached.at > 2000) {
         const scan = await client.world.findBlocks({ names, position: p, radius: searchRadius, count: 256, signal });
         // Dense common terrain must not erase distant but observed resource classes.
-        for(const group of reservedGroups){
-          const sample=await client.world.findBlocks({...group,position:p,radius:searchRadius,signal});
-          scan.blocks=[...new Map([...scan.blocks,...sample.blocks].map(b=>[`${b.position.x},${b.position.y},${b.position.z}`,b])).values()];
-          scan.truncated ||= sample.truncated;
+        let crowded=false;
+        for(const {names,count,group} of reservedGroups){
+          const diversify=names[0]==='minecraft:obsidian'&&client.state.dimension==='minecraft:overworld';
+          const sample=await client.world.findBlocks({names,count:diversify?512:count,position:p,radius:searchRadius,signal});
+          const selected=diversify?sampleDeposits(sample.blocks,count):sample.blocks;
+          if(group==='ores')crowded=sample.truncated||sample.blocks.length>=count;
+          scan.blocks=[...new Map([...scan.blocks,...selected].map(b=>[`${b.position.x},${b.position.y},${b.position.z}`,b])).values()];
+          scan.truncated ||= sample.truncated||selected.length<sample.blocks.length;
+        }
+        // A copper or coal seam alone can fill the combined ore sample.
+        // Reserve at most eight additional nearby cells per missing family.
+        if(crowded&&client.state.dimension==='minecraft:overworld'){
+          for(const family of criticalOres){
+            if(scan.blocks.some(b=>family.includes(b.name)))continue;
+            const sample=await client.world.findBlocks({names:family,position:p,radius:Math.min(searchRadius,64),count:8,signal});
+            scan.blocks.push(...sample.blocks);
+            scan.truncated ||= sample.truncated;
+          }
         }
         // Common stone/logs can fill the sample budget before a nearby table.
         // Reserve a separate observation budget for crafting and portal stations.

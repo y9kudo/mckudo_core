@@ -2,6 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {OMConnect,chooseMiningTool} from '../index.js';
 import {runAction} from '../src/actions.js';
+test('a wooden-tool restriction on ore must never select an axe while clearing a stair',()=>{
+  const c=new OMConnect();
+  const items=['iron_sword','stone_pickaxe','iron_pickaxe','stone_shovel','stone_axe'].map((name,i)=>
+    ({name,type:c.registry.itemsByName[name].id,count:1,slot:i+9}));
+  const block=name=>c.world.Block.fromStateId(c.registry.blocksByName[name].defaultState,0);
+  const pick=(name,extra={})=>chooseMiningTool(c.registry,block(name),items,{requireHarvest:false,...extra});
+  for(const name of ['copper_ore','iron_ore','coal_ore','gold_ore','diamond_ore','deepslate_diamond_ore','redstone_ore']){
+    const tool=pick(name);
+    assert.equal(tool.item?.name,'iron_pickaxe',name);
+    assert.ok(tool.harvestable&&tool.milliseconds<1700,name);
+  }
+  assert.equal(pick('copper_ore',{preservePickaxeTier:2}).item.name,'stone_pickaxe');
+  assert.equal(pick('oak_log').item.name,'stone_axe');
+  assert.equal(pick('dirt').item.name,'stone_shovel');
+});
 test('clearance can break without harvesting, while ordinary resource mining still requires a usable tool',async()=>{
   const c=new OMConnect(),source=c.registry.blocksByName.stone,block={...source,name:'stone',diggable:true,hardness:.01,shapes:[[0,0,0,1,1,1]],stateId:source.defaultState};let gone=false;const packets=[];
   Object.assign(c.state,{status:'ready',health:20,food:20,onGround:true,position:{x:.5,y:1,z:.5}});

@@ -45,6 +45,27 @@ test('night failure yields to work, daylight and unsafe dimensions never request
   now+=61000;assert.equal(r.react(o).action.skill,'sleep');o.dimension='minecraft:the_nether';assert.equal(r.react(o).action,null);o.dimension='minecraft:overworld';o.time.timeOfDay=1000;assert.equal(r.react(o).action,null);
 });
 
+test('a carried bed may be tried on fresh ground after a cramped placement fails',()=>{
+  const r=createNightReactor({clock:()=>1000}),o=base(),core=new EventEmitter();
+  const detach=r.attach(core);
+  o.inventory={'minecraft:white_wool':3};
+  const attempt=r.react(o).action;
+  core.emit('action:start',{id:r.id,action:attempt});
+  core.emit('action:finish',{rule:r.id,skill:'prepareBed',outcome:'failure'});
+  o.inventory={'minecraft:white_bed':1};
+  assert.equal(r.react(o).action,null,'never retry on the same narrow ledge');
+  o.self.position.x+=8;
+  const retry=r.react(o).action;
+  assert.equal(retry?.skill,'prepareBed');
+  core.emit('action:start',{id:r.id,action:retry});
+  core.emit('action:finish',{rule:r.id,skill:'prepareBed',outcome:'failure'});
+  assert.equal(r.react(o).action,null);
+  o.self.position.z+=8;
+  o.inventory={'minecraft:white_wool':3};
+  assert.equal(r.react(o).action,null,'a change of position cannot pay for another craft');
+  detach();
+});
+
 test('hunting paths to distant prey and yields after an unreachable route',()=>{
   let now=0;const core=new EventEmitter(),r=createHuntingReactor({targets:{leather:1},foodReserve:0,prepareWool:false,clock:()=>now}),o=base();r.attach(core);
   o.entities=[{id:'7',name:'cow',kind:'entity',position:{x:10,y:2,z:3}}];
